@@ -18,7 +18,7 @@ A Kubernetes CNI plugin that tunnels pod traffic through WireGuard VPN.
 
 ### Prerequisites
 
-- Kubernetes 1.19+
+- Kubernetes 1.29+
 - Helm 3.0+
 - [cert-manager](https://cert-manager.io/docs/installation/) installed
 
@@ -76,9 +76,9 @@ All pod-level configuration is done via labels and annotations. See the [Configu
 |---|---|---|
 | `gopher.cni/wgconf-secret` | Name of the Kubernetes secret containing `wg.conf` | *(required)* |
 | `gopher.cni/cni-mode` | `pod-origin` or `host-origin` | `pod-origin` |
-| `gopher.cni/dns-tunneled` | Tunnel DNS via WireGuard using DNS servers from the config | `true` |
 | `gopher.cni/split-tunnel-cidrs` | Comma-separated CIDRs or IP addresses to route via the original interface | `""` |
 | `gopher.cni/split-tunnel-overlap` | Set to `allow` to permit split-tunnel CIDRs that overlap (but are less specific than) WireGuard addresses or DNS servers | `""` |
+| `gopher.cni/nat-pmp` | Set to `"true"` to request a forwarded port from the VPN gateway with NAT-PMP; the port is written to `/var/run/gopher-cni/nat-pmp/tcp-port` in every container | `"false"` |
 
 ### WireGuard Secret Format
 
@@ -127,7 +127,7 @@ Common issues:
 
 - **Pod rejected at admission** — check the rejection message; it will identify the specific annotation that failed validation
 - **WireGuard tunnel not established** — verify the secret exists in the pod's namespace and the `wg.conf` is valid
-- **DNS not resolving** — confirm the WireGuard config includes a `DNS =` line, or set `gopher.cni/dns-tunneled: "false"`
+- **DNS not resolving** — confirm the WireGuard config includes a `DNS =` line; to keep cluster names resolvable, use `gopher.cni/split-tunnel-dns-zones` (see [Split DNS](docs/CONFIGURATION.md#split-dns))
 - **Certificate not ready** — check cert-manager logs and `kubectl describe certificate -n gopher-cni-system`
 
 ## Documentation

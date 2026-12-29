@@ -125,7 +125,35 @@ func (h *MutateHandler) createPatches(pod *corev1.Pod) ([]PatchOperation, error)
 	}
 	patches = append(patches, dnsPatches...)
 
+	natPMPPatches, err := h.createNATPMPPatches(pod, volumesExist(pod, patches))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create NAT-PMP patches: %w", err)
+	}
+	patches = append(patches, natPMPPatches...)
+
 	return patches, nil
+}
+
+// volumesExist reports whether /spec/volumes exists once patches are applied,
+// so a later patch knows whether to create the list or append to it.
+func volumesExist(pod *corev1.Pod, patches []PatchOperation) bool {
+	if len(pod.Spec.Volumes) > 0 {
+		return true
+	}
+	for _, p := range patches {
+		if p.Path == "/spec/volumes" {
+			return true
+		}
+	}
+	return false
+}
+
+// addVolumePatch returns a patch adding vol to the pod's volumes.
+func addVolumePatch(vol corev1.Volume, exists bool) PatchOperation {
+	if exists {
+		return PatchOperation{Op: "add", Path: "/spec/volumes/-", Value: vol}
+	}
+	return PatchOperation{Op: "add", Path: "/spec/volumes", Value: []corev1.Volume{vol}}
 }
 
 // createInitContainerPatches creates patches for the validator init container

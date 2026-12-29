@@ -4,7 +4,7 @@ A Helm chart for deploying Gopher CNI to Kubernetes. Gopher CNI is a CNI plugin 
 
 ## Prerequisites
 
-- Kubernetes 1.19+
+- Kubernetes 1.29+
 - Helm 3.0+
 - [cert-manager](https://cert-manager.io/) installed in the cluster
 
@@ -228,6 +228,18 @@ When this annotation is set the webhook will:
 > **Note:** Split DNS requires the WireGuard config to include a `DNS =` entry for the catch-all forwarding to work. Without it, only the listed zones resolve; all other DNS will fail.
 
 > **Note:** If using split DNS, you almost certainly also need `gopher.cni/split-tunnel-cidrs` to include your cluster CIDR so that DNS traffic can reach the cluster DNS server through the tunnel.
+
+### Port Forwarding (NAT-PMP)
+
+To accept inbound connections through the tunnel, for VPN providers that forward ports with NAT-PMP (for example, ProtonVPN), add the `gopher.cni/nat-pmp` annotation:
+
+```yaml
+annotations:
+  gopher.cni/wgconf-secret: "my-wg-secret"
+  gopher.cni/nat-pmp: "true"
+```
+
+The webhook injects a sidecar that requests the port and keeps it renewed, and writes the forwarded port to `/var/run/gopher-cni/nat-pmp/tcp-port` and `udp-port` in every container. Your application must listen on that port. This needs Kubernetes 1.29 or newer. See the [Configuration Reference](../../docs/CONFIGURATION.md#port-forwarding-nat-pmp) for details.
 
 ## Verification
 

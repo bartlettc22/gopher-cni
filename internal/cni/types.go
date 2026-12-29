@@ -36,6 +36,23 @@ const (
 	// the kube-dns service in kube-system at admission time.
 	AnnotationSplitTunnelDNSZones = LabelPrefix + "split-tunnel-dns-zones"
 
+	// AnnotationNATPMP enables port forwarding through the tunnel with NAT-PMP when set to "true".
+	// The webhook injects a sidecar that requests the mapping and writes the assigned port
+	// to files in NATPMPDir, which is mounted into every app container.
+	AnnotationNATPMP = LabelPrefix + "nat-pmp"
+
+	// AnnotationNATPMPGateway overrides the NAT-PMP gateway address. Defaults to the
+	// first DNS server in the WireGuard config.
+	AnnotationNATPMPGateway = LabelPrefix + "nat-pmp-gateway"
+
+	// NATPMPDir is where the NAT-PMP sidecar writes the forwarded ports and public IP,
+	// in both the sidecar and the app containers.
+	NATPMPDir = "/var/run/gopher-cni/nat-pmp"
+
+	// NATPMPGatewayEnvVar is the environment variable that passes the gateway address
+	// to the NAT-PMP sidecar.
+	NATPMPGatewayEnvVar = "NAT_PMP_GATEWAY"
+
 	// CNIModePodOrigin is the pod-origin CNI mode
 	CNIModePodOrigin = "pod-origin"
 

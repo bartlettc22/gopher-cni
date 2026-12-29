@@ -17,6 +17,8 @@ The `gopher.cni/enabled` label serves as the primary gate for the Gopher CNI fea
 |`gopher.cni/split-tunnel-cidrs`|Comma-separated list of CIDRs or IP addresses to route via the pod's original default interface instead of the WireGuard tunnel. See [Split Tunneling](#split-tunneling) below.|`""`|
 |`gopher.cni/split-tunnel-overlap`|Controls how the webhook handles split-tunnel CIDRs that overlap with WireGuard addresses or DNS servers. Set to `allow` to permit less-specific overlaps. See [Split Tunneling](#split-tunneling) below.|`""`|
 |`gopher.cni/split-tunnel-dns-zones`|Comma-separated list of DNS zones to resolve via the cluster DNS server instead of the WireGuard tunnel DNS. See [Split DNS](#split-dns) below.|`""`|
+|`gopher.cni/nat-pmp`|Set to `"true"` to request a forwarded port from the VPN gateway with NAT-PMP, so the pod can accept inbound connections through the tunnel. See [Port Forwarding (NAT-PMP)](#port-forwarding-nat-pmp) below.|`"false"`|
+|`gopher.cni/nat-pmp-gateway`|IPv4 address of the NAT-PMP gateway. See [Port Forwarding (NAT-PMP)](#port-forwarding-nat-pmp) below.|First `DNS =` server in the WireGuard config|
 
 
 ### Complete Pod Example
@@ -159,3 +161,41 @@ The annotation value is a comma-separated list of zone suffixes. A trailing dot 
 > **Note**: If the WireGuard configuration does not include a `DNS =` entry, queries for the listed zones will still be forwarded to the cluster DNS server, but all other DNS resolution will fail.
 
 > **Note**: Because DNS queries to the cluster DNS server must reach the cluster network (e.g. the `kube-dns` service IP), you almost certainly need to pair `split-tunnel-dns-zones` with `split-tunnel-cidrs` that includes your cluster's service and pod CIDRs. Without this, DNS traffic destined for `kube-dns` will be routed into the WireGuard tunnel and will not reach the cluster DNS server.
+
+## Port Forwarding (NAT-PMP)
+Some VPN providers can forward a public port on the VPN server to your connection, so that peers on the internet can connect to the pod (for example, for BitTorrent or a game server). Providers that do this with [NAT-PMP](https://datatracker.ietf.org/doc/html/rfc6886), such as ProtonVPN, are supported.
+
+Enable it with the `gopher.cni/nat-pmp` annotation:
+
+```yaml
+annotations:
+  gopher.cni/wgconf-secret: "my-wg-config"
+  gopher.cni/nat-pmp: "true"
+```
+
+When this annotation is set, the mutating webhook:
+1. Injects a `gopher-cni-nat-pmp` sidecar. It asks the gateway for UDP and TCP port mappings through the tunnel, and renews them before they expire.
+2. Adds a shared volume, mounted read-only at `/var/run/gopher-cni/nat-pmp` in every container in the pod.
+
+The sidecar writes these files to that directory, each holding a single value followed by a newline:
+
+|File|Contents|
+|---|---|
+|`tcp-port`|The forwarded public TCP port.|
+|`udp-port`|The forwarded public UDP port. Usually the same as the TCP port.|
+|`public-ip`|The VPN server's public IP address, if the gateway reports it.|
+
+Your application must listen on the forwarded port. The VPN server forwards traffic for the public port to the same port number in the pod. For example:
+
+```sh
+PORT="$(cat /var/run/gopher-cni/nat-pmp/tcp-port)"
+exec my-app --listen-port "$PORT"
+```
+
+Requirements and behaviour:
+* **Kubernetes 1.29 or newer.** The sidecar is a [native sidecar](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/), so it runs alongside your containers for the life of the pod.
+* **Your containers start only once a port has been assigned.** The sidecar has a startup probe that waits for the port files to be written, so they always exist when your application starts.
+* **The port can change.** The gateway chooses the port, and can assign a different one when a mapping is renewed, for example after the VPN server restarts. The files are updated when this happens, and the change is logged. Applications that run for a long time should watch the files, or restart when the port changes.
+* **The gateway defaults to the tunnel's DNS server.** NAT-PMP is normally served by the default gateway, but the WireGuard interface has none, so the first `DNS =` server in the WireGuard config is used. For ProtonVPN this is `10.2.0.1`, which is also its NAT-PMP gateway. If your provider uses a different address, set it with `gopher.cni/nat-pmp-gateway`. If neither is available, the pod is rejected at admission.
+* **Failures are reported in the sidecar.** If the gateway doesn't answer or refuses the mapping, or the mapping expires because it could not be renewed, the sidecar logs the reason and exits, and Kubernetes restarts it. The port files are removed until a new port is assigned, so a stale port is never used. If this happens while the pod is starting, your containers do not start until a port is assigned; if it happens later, they keep running. Check the sidecar's logs with `kubectl logs <pod> -c gopher-cni-nat-pmp`.
+* **Your VPN connection must allow port forwarding.** For ProtonVPN, generate the WireGuard config with NAT-PMP (port forwarding) enabled, and use a server that supports it.
