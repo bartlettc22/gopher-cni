@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.0]
+
+### Added
+- Port forwarding with NAT-PMP. Setting the `gopher.cni/nat-pmp: "true"` annotation makes the webhook inject a `gopher-cni-nat-pmp` native sidecar, which asks the VPN gateway for UDP and TCP port mappings through the tunnel and keeps them renewed. The forwarded ports and the VPN server's public IP are written to `tcp-port`, `udp-port` and `public-ip` in `/var/run/gopher-cni/nat-pmp`, which is mounted read-only into every container. App containers start only once a port has been assigned. Works with providers that forward the public port to the same port number in the pod, such as ProtonVPN. Requires Kubernetes 1.29 or newer
+- `gopher.cni/nat-pmp-gateway` annotation to set the NAT-PMP gateway address. Defaults to the first `DNS =` server in the WireGuard config
+- `nat-pmp` and `nat-pmp-ready` subcommands in the sidecar image
+
 ## [0.10.2]
 
 ### Fixed

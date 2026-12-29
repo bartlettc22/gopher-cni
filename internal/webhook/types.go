@@ -26,6 +26,16 @@ const (
 
 	// CoreDNSVolumeName is the emptyDir volume shared between the CoreDNS config init container and sidecar
 	CoreDNSVolumeName = "gopher-cni-coredns"
+
+	// NATPMPContainerName is the name of the injected NAT-PMP native sidecar
+	NATPMPContainerName = "gopher-cni-nat-pmp"
+
+	// NATPMPVolumeName is the emptyDir volume the NAT-PMP sidecar writes the forwarded ports to,
+	// mounted read-only into every app container
+	NATPMPVolumeName = "gopher-cni-nat-pmp"
+
+	// sidecarBinary is the path of the sidecar binary in the sidecar image
+	sidecarBinary = "/gopher-sidecar"
 )
 
 // PatchOperation represents a JSON patch operation

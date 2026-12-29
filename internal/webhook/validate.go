@@ -106,6 +106,22 @@ func (h *ValidateHandler) validatePodSpec(namespace string, podSpec *corev1.PodS
 		}
 	}
 
+	// Validate nat-pmp annotations if present
+	if natPMP, ok := annotations[cni.AnnotationNATPMP]; ok && natPMP != "true" && natPMP != "false" {
+		errors = append(errors, ValidationError{
+			Field:   cni.AnnotationNATPMP,
+			Message: fmt.Sprintf("invalid value '%s': must be 'true' or 'false'", natPMP),
+		})
+	}
+	if gateway := annotations[cni.AnnotationNATPMPGateway]; gateway != "" {
+		if err := validateNATPMPGateway(gateway); err != nil {
+			errors = append(errors, ValidationError{
+				Field:   cni.AnnotationNATPMPGateway,
+				Message: err.Error(),
+			})
+		}
+	}
+
 	// Validate split-tunnel CIDR overlap against WireGuard addresses and DNS servers
 	if splitCIDRs, ok := annotations[cni.AnnotationSplitTunnelCIDRs]; ok && splitCIDRs != "" {
 		if secretName := annotations[cni.AnnotationWGConfSecret]; secretName != "" && h.Config.KubeClient != nil {

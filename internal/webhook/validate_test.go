@@ -384,6 +384,34 @@ func TestValidateHandler_AnnotationValidation(t *testing.T) {
 			expectedAllow: true,
 		},
 		{
+			name: "nat-pmp enabled with gateway",
+			annotations: map[string]string{
+				cni.AnnotationWGConfSecret:  "my-secret",
+				cni.AnnotationNATPMP:        "true",
+				cni.AnnotationNATPMPGateway: "10.2.0.1",
+			},
+			expectedAllow: true,
+		},
+		{
+			name: "invalid nat-pmp value",
+			annotations: map[string]string{
+				cni.AnnotationWGConfSecret: "my-secret",
+				cni.AnnotationNATPMP:       "yes",
+			},
+			expectedAllow: false,
+			errorContains: "must be 'true' or 'false'",
+		},
+		{
+			name: "nat-pmp gateway not an IPv4 address",
+			annotations: map[string]string{
+				cni.AnnotationWGConfSecret:  "my-secret",
+				cni.AnnotationNATPMP:        "true",
+				cni.AnnotationNATPMPGateway: "fd00::1",
+			},
+			expectedAllow: false,
+			errorContains: "must be an IPv4 address",
+		},
+		{
 			name: "multiple invalid annotations",
 			annotations: map[string]string{
 				cni.AnnotationWGConfSecret:     "my-secret",

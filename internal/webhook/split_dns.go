@@ -67,11 +67,7 @@ func (h *MutateHandler) createSplitDNSPatches(pod *corev1.Pod, splitZonesRaw str
 		Name:         CoreDNSVolumeName,
 		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
 	}
-	if len(pod.Spec.Volumes) == 0 {
-		patches = append(patches, PatchOperation{Op: "add", Path: "/spec/volumes", Value: []corev1.Volume{coreDNSVolume}})
-	} else {
-		patches = append(patches, PatchOperation{Op: "add", Path: "/spec/volumes/-", Value: coreDNSVolume})
-	}
+	patches = append(patches, addVolumePatch(coreDNSVolume, len(pod.Spec.Volumes) > 0))
 
 	// Init container that writes the Corefile into the shared volume
 	configInitContainer := h.Config.createCoreDNSConfigInitContainer(corefile)
