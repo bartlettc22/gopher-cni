@@ -26,6 +26,7 @@ type Gateway struct {
 	result     uint16
 	silent     bool
 	requests   []Request
+	forwards   map[byte]uint16
 }
 
 // NewGateway starts a fake gateway that reports externalIP and assigns
@@ -36,7 +37,7 @@ func NewGateway(t *testing.T, externalIP net.IP, assignPort uint16) *Gateway {
 	if err != nil {
 		t.Fatalf("failed to start fake NAT-PMP gateway: %v", err)
 	}
-	g := &Gateway{conn: conn, externalIP: externalIP.To4(), assignPort: assignPort}
+	g := &Gateway{conn: conn, externalIP: externalIP.To4(), assignPort: assignPort, forwards: map[byte]uint16{}}
 	go g.serve()
 	t.Cleanup(func() { _ = conn.Close() })
 	return g
@@ -68,6 +69,16 @@ func (g *Gateway) SetSilent(silent bool) {
 	g.silent = silent
 }
 
+// ForwardsTo returns the client port that traffic for the last mapping made with
+// the given opcode (1 for UDP, 2 for TCP) is sent to, or 0 if there is none. Like
+// ProtonVPN's gateways, it is the requested internal port, or the assigned public
+// port if the internal port was 0.
+func (g *Gateway) ForwardsTo(op byte) uint16 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.forwards[op]
+}
+
 // Requests returns the requests received so far.
 func (g *Gateway) Requests() []Request {
 	g.mu.Lock()
@@ -95,6 +106,16 @@ func (g *Gateway) serve() {
 		g.mu.Lock()
 		g.requests = append(g.requests, req)
 		silent, result, port, ip := g.silent, g.result, g.assignPort, g.externalIP
+		if (req.Op == 1 || req.Op == 2) && !silent && result == 0 {
+			switch {
+			case req.Lifetime == 0:
+				delete(g.forwards, req.Op)
+			case req.InternalPort == 0:
+				g.forwards[req.Op] = port
+			default:
+				g.forwards[req.Op] = req.InternalPort
+			}
+		}
 		g.mu.Unlock()
 		if silent {
 			continue

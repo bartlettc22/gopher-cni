@@ -86,6 +86,7 @@ The following table lists the configurable parameters of the Gopher CNI chart an
 | `cni.host.binPath` | Host path for CNI binaries | `/opt/cni/bin` |
 | `cni.host.udsSocketDir` | Host path for the UDS log socket directory | `/var/run/gopher-cni` |
 | `cni.containerHostPathPrefix` | Container mount prefix for host paths | `/host` |
+| `installer.hostNetwork` | Run the installer DaemonSet on the host network, so it does not depend on the CNI chain it installs | `true` |
 
 ### Webhook
 

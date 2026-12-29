@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.11.1]
+
+### Changed
+- The installer DaemonSet now runs on the host network by default (`hostNetwork: true`, `dnsPolicy: ClusterFirstWithHostNet`), so it no longer depends on the CNI chain it installs. Previously, when the primary CNI listed gopher-cni in its own chain (for example, Cilium configured through its `cni.configMap` Helm value), the installer pod could not start on a new node, or after a rollout, because the gopher-cni binary was not yet installed. Set `installer.hostNetwork: false` to keep the previous behaviour. See #15
+
+### Fixed
+- NAT-PMP port forwarding now works with ProtonVPN. The sidecar requested mappings with internal port 1, so ProtonVPN sent inbound traffic to port 1 in the pod instead of the forwarded port, and connections were refused. It now sends internal port 0 and suggested public port 1, as ProtonVPN documents
+- The NAT-PMP sidecar no longer deletes its mappings on shutdown; they expire within a minute. A delete with internal port 0 could remove the mappings of another pod that uses the same WireGuard config
+
 ## [0.11.0]
 
 ### Added

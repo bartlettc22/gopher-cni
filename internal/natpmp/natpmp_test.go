@@ -44,20 +44,17 @@ func TestAddMapping(t *testing.T) {
 func TestAddMappingValidatesArguments(t *testing.T) {
 	c := natpmp.NewClient(net.ParseIP("127.0.0.1"))
 
-	_, err := c.AddMapping(context.Background(), natpmp.UDP, 0, 0, time.Minute)
-	assert.ErrorContains(t, err, "internal port must not be zero")
-
-	_, err = c.AddMapping(context.Background(), natpmp.UDP, 1, 0, 0)
+	_, err := c.AddMapping(context.Background(), natpmp.UDP, 1, 0, 0)
 	assert.ErrorContains(t, err, "lifetime must be at least one second")
 }
 
-func TestDeleteMapping(t *testing.T) {
+func TestAddMappingAllowsZeroInternalPort(t *testing.T) {
 	gw := natpmptest.NewGateway(t, net.ParseIP("203.0.113.7"), 40000)
 
-	require.NoError(t, testClient(gw.Addr()).DeleteMapping(context.Background(), natpmp.UDP, 1))
-	reqs := gw.Requests()
-	require.Len(t, reqs, 1)
-	assert.Equal(t, natpmptest.Request{Op: 1, InternalPort: 1, SuggestedExternal: 0, Lifetime: 0}, reqs[0])
+	m, err := testClient(gw.Addr()).AddMapping(context.Background(), natpmp.UDP, 0, 1, time.Minute)
+	require.NoError(t, err)
+	assert.Equal(t, uint16(40000), m.ExternalPort)
+	assert.Equal(t, []natpmptest.Request{{Op: 1, InternalPort: 0, SuggestedExternal: 1, Lifetime: 60}}, gw.Requests())
 }
 
 func TestResultCodeError(t *testing.T) {
