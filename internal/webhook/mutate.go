@@ -40,6 +40,13 @@ func (h *MutateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // mutate processes the admission review and returns a response
 func (h *MutateHandler) mutate(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
+	// Only mutate on CREATE. Injected containers, volumes and DNS settings are
+	// immutable once the pod exists, and re-applying them on UPDATE would
+	// conflict with what was injected at creation and deny the update.
+	if ar.Request.Operation != admissionv1.Create {
+		return &admissionv1.AdmissionResponse{Allowed: true}
+	}
+
 	pod, early := preparePod(ar.Request)
 	if early != nil {
 		return early

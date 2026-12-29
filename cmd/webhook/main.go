@@ -12,6 +12,7 @@ import (
 	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
 	"github.com/bartlettc22/gopher-cni/internal/logging"
 	"github.com/bartlettc22/gopher-cni/internal/utils"
+	"github.com/bartlettc22/gopher-cni/internal/version"
 	"github.com/bartlettc22/gopher-cni/internal/webhook"
 	"golang.org/x/sync/errgroup"
 )
@@ -67,7 +68,7 @@ func main() {
 		logging.Fatal(fmt.Errorf("failed to configure logger: %w", err))
 	}
 	log = slog.With("component", "webhook")
-	log.Info("starting gopher-cni webhook server")
+	log.Info("starting gopher-cni webhook server", "version", version.Version)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

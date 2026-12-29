@@ -529,6 +529,26 @@ func TestValidateSplitTunnelOverlap(t *testing.T) {
 			expectErrors: true,
 			alwaysReject: true,
 		},
+		{
+			name:         "bare IP without overlap - allowed, as the plugin accepts it",
+			wgConf:       wgConf("10.2.0.2/32", "10.2.0.1"),
+			splitCIDRs:   "192.168.1.10, 172.16.0.0/12",
+			expectErrors: false,
+		},
+		{
+			name:         "bare IP equal to a protected address - always reject",
+			wgConf:       wgConf("10.2.0.2/32", "10.2.0.1"),
+			splitCIDRs:   "10.2.0.1",
+			expectErrors: true,
+			alwaysReject: true,
+		},
+		{
+			name:         "invalid entry - rejected",
+			wgConf:       wgConf("10.2.0.2/32", ""),
+			splitCIDRs:   "192.168.1.0/24, not-an-ip",
+			expectErrors: true,
+			alwaysReject: true,
+		},
 	}
 
 	for _, tt := range tests {

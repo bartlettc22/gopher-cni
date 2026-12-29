@@ -630,3 +630,40 @@ func TestMutateHandler_InitContainerConfiguration(t *testing.T) {
 		t.Errorf("expected init container args to be ['init-validation'], got %v", initContainer.Args)
 	}
 }
+
+// TestMutateHandler_UpdateIsNotMutated verifies that UPDATE requests are allowed
+// without patches. Re-applying the split-DNS injection to a pod that already has
+// the CoreDNS sidecar used to fail and deny the update.
+func TestMutateHandler_UpdateIsNotMutated(t *testing.T) {
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-pod",
+			Namespace: "default",
+			Labels:    map[string]string{cni.LabelEnabled: "true"},
+			Annotations: map[string]string{
+				cni.AnnotationWGConfSecret:        "wgsecret",
+				cni.AnnotationSplitTunnelDNSZones: "cluster.local",
+			},
+		},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: InitContainerName, Image: "gopher-cni:latest"}},
+			Containers: []corev1.Container{
+				{Name: "app", Image: "nginx:latest"},
+				{Name: CoreDNSContainerName, Image: "coredns:latest"},
+			},
+		},
+	}
+
+	handler := NewMutateHandler(defaultTestConfig())
+	ar := createAdmissionReview(pod)
+	ar.Request.Operation = admissionv1.Update
+
+	response := handler.mutate(ar)
+
+	if !response.Allowed {
+		t.Fatalf("expected update to be allowed, got denied: %v", response.Result)
+	}
+	if response.Patch != nil {
+		t.Errorf("expected no patch on update, got %s", string(response.Patch))
+	}
+}

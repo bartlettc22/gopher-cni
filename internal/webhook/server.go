@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -35,10 +36,15 @@ func (s *Server) Run(ctx context.Context) *logging.Error {
 		"tls_cert", s.Config.TLSCertPath,
 		"tls_key", s.Config.TLSKeyPath,
 	)
-	tlsConfig, err := s.loadTLSConfig()
+	certs, err := newCertReloader(s.Config.TLSCertPath, s.Config.TLSKeyPath, slog.With("component", "webhook-certs"))
 	if err != nil {
 		return s.log.StructuredError("failed to load TLS config", "error", err)
 	}
+	certs.checkExpiry(time.Now())
+	// Re-read the certificate periodically so that renewals (e.g. by cert-manager)
+	// are picked up without restarting the webhook.
+	go certs.watch(ctx, certReloadInterval)
+	tlsConfig := newTLSConfig(certs)
 
 	// Create HTTP server mux
 	mux := http.NewServeMux()
@@ -100,24 +106,19 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	return nil
 }
 
-// loadTLSConfig loads the TLS configuration
-func (s *Server) loadTLSConfig() (*tls.Config, error) {
-	// Load certificate and key
-	cert, err := tls.LoadX509KeyPair(s.Config.TLSCertPath, s.Config.TLSKeyPath)
-	if err != nil {
-		return nil, fmt.Errorf("failed to load certificate: %w", err)
-	}
-
+// newTLSConfig returns the server TLS configuration, serving the certificate
+// currently held by certs.
+func newTLSConfig(certs *certReloader) *tls.Config {
 	return &tls.Config{
-		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
+		GetCertificate: certs.GetCertificate,
+		MinVersion:     tls.VersionTLS12,
 		CipherSuites: []uint16{
 			tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
 			tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
 			tls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
 			tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
 		},
-	}, nil
+	}
 }
 
 // healthHandler handles health check requests

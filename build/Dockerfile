@@ -15,13 +15,13 @@ WORKDIR /src
 # The build stage runs on the host platform (BUILDPLATFORM) so no QEMU is
 # needed; GOOS/GOARCH target the final image's platform (TARGETPLATFORM).
 RUN --mount=type=cache,target=/root/.cache/go-build \
-  CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags "-s -w -extldflags \"-static\" -X 'github.com/bartlettc22/gopher-cni/pkg/version.Version=${VERSION}'" -o /gopher-installer ./cmd/installer
+  CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags "-s -w -extldflags \"-static\" -X 'github.com/bartlettc22/gopher-cni/internal/version.Version=${VERSION}'" -o /gopher-installer ./cmd/installer
 RUN --mount=type=cache,target=/root/.cache/go-build \
-  CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags "-s -w -extldflags \"-static\" -X 'github.com/bartlettc22/gopher-cni/pkg/version.Version=${VERSION}'" -o /gopher-webhook ./cmd/webhook
+  CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags "-s -w -extldflags \"-static\" -X 'github.com/bartlettc22/gopher-cni/internal/version.Version=${VERSION}'" -o /gopher-webhook ./cmd/webhook
 RUN --mount=type=cache,target=/root/.cache/go-build \
-  CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags "-s -w -extldflags \"-static\" -X 'github.com/bartlettc22/gopher-cni/pkg/version.Version=${VERSION}'" -o /gopher-sidecar ./cmd/sidecar
+  CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags "-s -w -extldflags \"-static\" -X 'github.com/bartlettc22/gopher-cni/internal/version.Version=${VERSION}'" -o /gopher-sidecar ./cmd/sidecar
 RUN --mount=type=cache,target=/root/.cache/go-build \
-  CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags "-s -w -extldflags \"-static\" -X 'github.com/bartlettc22/gopher-cni/pkg/version.Version=${VERSION}'" -o /plugin ./plugin
+  CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -mod=vendor -ldflags "-s -w -extldflags \"-static\" -X 'github.com/bartlettc22/gopher-cni/internal/version.Version=${VERSION}'" -o /plugin ./plugin
 
 # Installer image — runs as root on each node to install the CNI plugin binary
 # and config onto the host filesystem via hostPath volume mounts.
