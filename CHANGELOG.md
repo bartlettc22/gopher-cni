@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.1]
+
+### Changed
+- Updated Go dependencies: `k8s.io/api`, `k8s.io/apimachinery` and `k8s.io/client-go` v0.35.3 → v0.37.4; `containernetworking/cni` v1.3.0 → v1.3.1; `containernetworking/plugins` v1.9.1 → v1.10.0; `golang.org/x/sync` v0.20.0 → v0.25.0; `stretchr/testify` v1.11.1 → v1.12.1; plus indirect dependencies (`golang.org/x/crypto`, `golang.org/x/net`, `golang.org/x/sys`, and others)
+- Minimum Go version raised to 1.26.8
+
 ## [0.10.0]
 
 ### Fixed
