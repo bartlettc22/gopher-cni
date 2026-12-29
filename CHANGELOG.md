@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.2]
+
+### Fixed
+- The webhook now reloads its TLS certificate from disk every minute, so certificates renewed by cert-manager are picked up without a restart. Previously the certificate was read only at startup, and once it expired, admission requests failed and labeled pods could not be created. The webhook also logs a warning when its certificate is within 7 days of expiry, and an error once it has expired
+- The mutating webhook no longer runs on pod `UPDATE`. Updates to pods using `split-tunnel-dns-zones` (for example label or annotation changes, or removing a finalizer) were denied because the CoreDNS sidecar was already present. The chart now registers the mutating webhook for `CREATE` only
+- Images now report their release version. The build set the version on the old `pkg/version` package path, so every image reported `dev`. The installer and webhook also log their version at startup
+- Pod-origin mode no longer panics when a WireGuard peer has no `Endpoint`. Such peers are skipped when adding peer routes, and peers with IPv6 endpoints now fail with a clear error
+- The validating webhook now accepts bare IP addresses in `gopher.cni/split-tunnel-cidrs`, matching the CNI plugin. Previously the webhook rejected them although the plugin supports them
+
 ## [0.10.1]
 
 ### Changed

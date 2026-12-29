@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
+	"github.com/bartlettc22/gopher-cni/internal/utils"
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -131,22 +132,20 @@ func (h *ValidateHandler) validatePodSpec(namespace string, podSpec *corev1.PodS
 func (h *ValidateHandler) validateSplitTunnelOverlap(namespace, splitCIDRsRaw, secretName string, annotations map[string]string) []ValidationError {
 	var errors []ValidationError
 
-	// Parse split-tunnel CIDRs from annotation
+	// Parse split-tunnel CIDRs from annotation, using the same parser as the CNI
+	// plugin so that anything accepted here (CIDRs or bare IPs) is accepted there.
+	// Tokens are parsed one at a time so that every invalid entry is reported.
 	var splitNets []*net.IPNet
 	for _, s := range strings.Split(splitCIDRsRaw, ",") {
-		s = strings.TrimSpace(s)
-		if s == "" {
-			continue
-		}
-		_, cidr, err := net.ParseCIDR(s)
+		parsed, err := utils.ParseIPOrCIDRList(s)
 		if err != nil {
 			errors = append(errors, ValidationError{
 				Field:   cni.AnnotationSplitTunnelCIDRs,
-				Message: fmt.Sprintf("invalid CIDR %q: %v", s, err),
+				Message: err.Error(),
 			})
 			continue
 		}
-		splitNets = append(splitNets, cidr)
+		splitNets = append(splitNets, parsed...)
 	}
 	if len(errors) > 0 {
 		return errors

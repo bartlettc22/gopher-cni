@@ -14,6 +14,7 @@ import (
 	"github.com/bartlettc22/gopher-cni/internal/logging"
 	"github.com/bartlettc22/gopher-cni/internal/udslog"
 	"github.com/bartlettc22/gopher-cni/internal/utils"
+	"github.com/bartlettc22/gopher-cni/internal/version"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -62,7 +63,7 @@ func main() {
 		logging.Fatal(fmt.Errorf("failed to configure logger: %w", err))
 	}
 	log = slog.With("component", "installer")
-	log.Info("starting gopher-cni installer")
+	log.Info("starting gopher-cni installer", "version", version.Version)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

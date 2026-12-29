@@ -101,19 +101,14 @@ func setupWGViaContainer(netNSName, wgIfaceName string, wgConfig *wgtypes.Config
 		if err != nil {
 			return fmt.Errorf("failed to get default route: %w", err)
 		}
-		for _, peer := range wgConfig.Peers {
-			log.Debug("adding peer route", "peer", peer.Endpoint.IP.String())
-			_, peerIP, err := net.ParseCIDR(peer.Endpoint.IP.String() + "/32")
-			if err != nil {
-				return fmt.Errorf("failed to parse peer IP: %w", err)
-			}
-			err = netlink.RouteAdd(&netlink.Route{
-				LinkIndex: defaultRoute.LinkIndex,
-				Dst:       peerIP,
-				Gw:        defaultRoute.Gw,
-			})
-			if err != nil {
-				return fmt.Errorf("failed to add route for peer %q: %v", peer.Endpoint.IP.String(), err)
+		routes, err := peerEndpointRoutes(wgConfig.Peers, defaultRoute, log)
+		if err != nil {
+			return err
+		}
+		for _, route := range routes {
+			log.Debug("adding peer route", "peer", route.Dst.IP.String())
+			if err := netlink.RouteAdd(route); err != nil {
+				return fmt.Errorf("failed to add route for peer %q: %v", route.Dst.IP.String(), err)
 			}
 		}
 
@@ -135,6 +130,31 @@ func setupWGViaContainer(netNSName, wgIfaceName string, wgConfig *wgtypes.Config
 
 		return addSplitTunnelRoutes(defaultRoute, splitTunnelCIDRs)
 	})
+}
+
+// peerEndpointRoutes returns a /32 host route via the original default route for
+// each peer endpoint, so that tunnel traffic can leave the pod once the default
+// route points at the WireGuard interface. Peers without an endpoint are skipped:
+// they are valid in WireGuard (the peer connects in to us) and need no route.
+// IPv6 endpoints are rejected because only IPv4 is supported.
+func peerEndpointRoutes(peers []wgtypes.PeerConfig, defaultRoute *netlink.Route, log *slog.Logger) ([]*netlink.Route, error) {
+	var routes []*netlink.Route
+	for _, peer := range peers {
+		if peer.Endpoint == nil || peer.Endpoint.IP == nil {
+			log.Debug("peer has no endpoint; skipping peer route", "peer", peer.PublicKey.String())
+			continue
+		}
+		ip := peer.Endpoint.IP.To4()
+		if ip == nil {
+			return nil, fmt.Errorf("peer %s has IPv6 endpoint %s; only IPv4 endpoints are supported", peer.PublicKey.String(), peer.Endpoint.IP)
+		}
+		routes = append(routes, &netlink.Route{
+			LinkIndex: defaultRoute.LinkIndex,
+			Dst:       &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)},
+			Gw:        defaultRoute.Gw,
+		})
+	}
+	return routes, nil
 }
 
 // setupWG configures a WireGuard interface: assigns the address, loads keys/peers,

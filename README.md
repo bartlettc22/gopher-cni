@@ -77,7 +77,7 @@ All pod-level configuration is done via labels and annotations. See the [Configu
 | `gopher.cni/wgconf-secret` | Name of the Kubernetes secret containing `wg.conf` | *(required)* |
 | `gopher.cni/cni-mode` | `pod-origin` or `host-origin` | `pod-origin` |
 | `gopher.cni/dns-tunneled` | Tunnel DNS via WireGuard using DNS servers from the config | `true` |
-| `gopher.cni/split-tunnel-cidrs` | Comma-separated CIDRs to route via the original interface | `""` |
+| `gopher.cni/split-tunnel-cidrs` | Comma-separated CIDRs or IP addresses to route via the original interface | `""` |
 | `gopher.cni/split-tunnel-overlap` | Set to `allow` to permit split-tunnel CIDRs that overlap (but are less specific than) WireGuard addresses or DNS servers | `""` |
 
 ### WireGuard Secret Format

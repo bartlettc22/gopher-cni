@@ -14,7 +14,7 @@ The `gopher.cni/enabled` label serves as the primary gate for the Gopher CNI fea
 |---|---|---|
 |`gopher.cni/wgconf-secret`|The name of a Kubernetes secret containing WireGuard configuration. See below for Secret definition. Required if `gopher.cni/enabled` label is set to `"true"`.|`""`|
 |`gopher.cni/cni-mode`|Which CNI operation mode to use (see below).  Allowed values: `pod-origin`, `host-origin`|`pod-origin`|
-|`gopher.cni/split-tunnel-cidrs`|Comma-separated list of CIDRs to route via the pod's original default interface instead of the WireGuard tunnel. See [Split Tunneling](#split-tunneling) below.|`""`|
+|`gopher.cni/split-tunnel-cidrs`|Comma-separated list of CIDRs or IP addresses to route via the pod's original default interface instead of the WireGuard tunnel. See [Split Tunneling](#split-tunneling) below.|`""`|
 |`gopher.cni/split-tunnel-overlap`|Controls how the webhook handles split-tunnel CIDRs that overlap with WireGuard addresses or DNS servers. Set to `allow` to permit less-specific overlaps. See [Split Tunneling](#split-tunneling) below.|`""`|
 |`gopher.cni/split-tunnel-dns-zones`|Comma-separated list of DNS zones to resolve via the cluster DNS server instead of the WireGuard tunnel DNS. See [Split DNS](#split-dns) below.|`""`|
 
@@ -95,7 +95,7 @@ See https://www.wireguard.com/netns/ for more details.
 ## Split Tunneling
 Split tunneling allows specific CIDRs to bypass the WireGuard tunnel and be routed through the pod's original default interface instead. All other traffic continues to flow through WireGuard.
 
-This is configured via the `gopher.cni/split-tunnel-cidrs` annotation, which accepts a comma-separated list of CIDRs:
+This is configured via the `gopher.cni/split-tunnel-cidrs` annotation, which accepts a comma-separated list of CIDRs or IP addresses (a bare IP is treated as a single host, e.g. `/32`):
 
 ```yaml
 annotations:
