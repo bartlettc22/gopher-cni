@@ -23,11 +23,16 @@ const (
 	NATPMPUDPPortFile  = "udp-port"
 	NATPMPPublicIPFile = "public-ip"
 
-	// natpmpInternalPort is the internal port sent in mapping requests. NAT-PMP
-	// requires a non-zero value. VPN gateways such as ProtonVPN's ignore it and
-	// forward the assigned public port to the same port number in the pod, so the
-	// application must listen on the port written to the port files.
-	natpmpInternalPort = 1
+	// natpmpInternalPort and natpmpSuggestedPort are the ports sent in every
+	// mapping request, including renewals. They match the command ProtonVPN
+	// documents, "natpmpc -a 1 0 udp 60" (natpmpc takes the public port first).
+	//
+	// The internal port must be 0. ProtonVPN then forwards the assigned public
+	// port to the same port number in the pod, so the application must listen on
+	// the port written to the port files. Any other value is taken literally: with
+	// 1, traffic is sent to port 1 in the pod.
+	natpmpInternalPort  = 0
+	natpmpSuggestedPort = 1
 
 	// natpmpLifetime is the mapping lifetime requested from the gateway. Mappings
 	// are renewed at half their granted lifetime, as RFC 6886 recommends.
@@ -35,13 +40,9 @@ const (
 
 	// natpmpRetryInterval is how long to wait before retrying a failed renewal.
 	natpmpRetryInterval = 5 * time.Second
-
-	// natpmpShutdownTimeout bounds the best-effort mapping deletion on shutdown.
-	natpmpShutdownTimeout = 2 * time.Second
 )
 
-// natpmpProtocols are mapped in this order. TCP asks for the port UDP was
-// given, so gateways that honour the suggestion assign the same port to both.
+// natpmpProtocols are mapped in this order.
 var natpmpProtocols = []natpmp.Protocol{natpmp.UDP, natpmp.TCP}
 
 // RunNATPMP requests port mappings from the gateway in NAT_PMP_GATEWAY, keeps
@@ -158,12 +159,7 @@ func (r *natpmpRunner) run(ctx context.Context) error {
 func (r *natpmpRunner) renew(ctx context.Context) (time.Duration, error) {
 	var shortest time.Duration
 	for _, proto := range natpmpProtocols {
-		suggested := r.ports[proto]
-		if suggested == 0 && proto == natpmp.TCP {
-			suggested = r.ports[natpmp.UDP]
-		}
-
-		m, err := r.client.AddMapping(ctx, proto, natpmpInternalPort, suggested, r.lifetime)
+		m, err := r.client.AddMapping(ctx, proto, natpmpInternalPort, natpmpSuggestedPort, r.lifetime)
 		if err != nil {
 			return 0, fmt.Errorf("%s mapping: %w", proto, err)
 		}
@@ -194,19 +190,11 @@ func (r *natpmpRunner) renew(ctx context.Context) (time.Duration, error) {
 	return shortest, nil
 }
 
-// shutdown deletes the mappings (best effort) and removes the port files.
+// shutdown removes the port files. The mappings are left to expire: deleting with
+// internal port 0 means "all of this client's mappings" in RFC 6886, which could
+// remove those of another pod that uses the same WireGuard config.
 func (r *natpmpRunner) shutdown() error {
-	r.log.Info("shutting down; removing port mappings")
-	ctx, cancel := context.WithTimeout(context.Background(), natpmpShutdownTimeout)
-	defer cancel()
-	for _, proto := range natpmpProtocols {
-		if r.ports[proto] == 0 {
-			continue
-		}
-		if err := r.client.DeleteMapping(ctx, proto, natpmpInternalPort); err != nil {
-			r.log.Warn("failed to delete port mapping; it will expire on its own", "protocol", proto.String(), "error", err)
-		}
-	}
+	r.log.Info("shutting down; port mappings will expire on their own")
 	return r.clearFiles()
 }
 

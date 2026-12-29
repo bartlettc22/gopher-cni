@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -68,16 +69,27 @@ func TestNATPMPRunner_WritesPortsAndPublicIP(t *testing.T) {
 
 	require.NoError(t, stop())
 
-	// Files are removed and mappings deleted on shutdown.
+	// Files are removed on shutdown. Mappings are left to expire, because a delete
+	// with internal port 0 could remove another pod's mappings.
 	assert.False(t, natpmpReady(dir))
 	assert.Empty(t, readFile(t, dir, NATPMPPublicIPFile))
-	var deletes int
-	for _, req := range gw.Requests() {
-		if (req.Op == 1 || req.Op == 2) && req.Lifetime == 0 {
-			deletes++
-		}
+	for _, req := range gw.Requests()[1:] {
+		assert.NotZero(t, req.Lifetime, "no mapping may be deleted")
 	}
-	assert.Equal(t, 2, deletes, "expected a delete for the UDP and TCP mappings")
+}
+
+// The application listens on the port in the port files, so that is where the
+// gateway must send traffic.
+func TestNATPMPRunner_TrafficReachesPublishedPort(t *testing.T) {
+	gw := natpmptest.NewGateway(t, net.ParseIP("203.0.113.7"), 40000)
+	dir := t.TempDir()
+
+	stop := startRunner(t, newTestRunner(gw, dir))
+	defer func() { _ = stop() }()
+
+	require.Eventually(t, func() bool { return natpmpReady(dir) }, 2*time.Second, 10*time.Millisecond)
+	assert.Equal(t, readFile(t, dir, NATPMPUDPPortFile), strconv.Itoa(int(gw.ForwardsTo(1))))
+	assert.Equal(t, readFile(t, dir, NATPMPTCPPortFile), strconv.Itoa(int(gw.ForwardsTo(2))))
 }
 
 func TestNATPMPRunner_RequestsAsDocumented(t *testing.T) {
@@ -91,9 +103,10 @@ func TestNATPMPRunner_RequestsAsDocumented(t *testing.T) {
 
 	reqs := gw.Requests()
 	assert.Equal(t, byte(0), reqs[0].Op, "public IP is requested first")
-	assert.Equal(t, natpmptest.Request{Op: 1, InternalPort: 1, SuggestedExternal: 0, Lifetime: 1}, reqs[1], "UDP first, any port")
-	assert.Equal(t, natpmptest.Request{Op: 2, InternalPort: 1, SuggestedExternal: 40000, Lifetime: 1}, reqs[2], "TCP asks for UDP's port")
-	assert.Equal(t, natpmptest.Request{Op: 1, InternalPort: 1, SuggestedExternal: 40000, Lifetime: 1}, reqs[3], "renewal asks for the same port")
+	// The same as "natpmpc -a 1 0 udp" and "natpmpc -a 1 0 tcp", repeated.
+	udp := natpmptest.Request{Op: 1, InternalPort: 0, SuggestedExternal: 1, Lifetime: 1}
+	tcp := natpmptest.Request{Op: 2, InternalPort: 0, SuggestedExternal: 1, Lifetime: 1}
+	assert.Equal(t, []natpmptest.Request{udp, tcp, udp, tcp}, reqs[1:5])
 }
 
 func TestNATPMPRunner_UpdatesFilesWhenPortChanges(t *testing.T) {

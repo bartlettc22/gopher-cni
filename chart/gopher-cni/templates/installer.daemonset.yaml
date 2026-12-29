@@ -30,6 +30,14 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "gopher-cni.serviceAccountName" . }}
+      {{- if .Values.installer.hostNetwork }}
+      # Run on the host network so the installer pod does not depend on the CNI
+      # chain it installs: if gopher-cni is already listed in the chain (for
+      # example, by a primary CNI that owns the conflist) but its binary is not
+      # yet installed, a pod-network installer pod could never start.
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
       securityContext:
         {{- toYaml .Values.installer.podSecurityContext | nindent 8 }}
       containers:

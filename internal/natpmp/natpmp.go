@@ -114,22 +114,16 @@ func (c *Client) ExternalAddress(ctx context.Context) (net.IP, error) {
 // AddMapping asks the gateway to forward a public port to internalPort.
 // suggestedExternal is the public port to ask for, or 0 for any; the gateway
 // may assign a different one. Renew a mapping by calling AddMapping again with
-// the same internal port and the assigned external port, before Lifetime runs out.
+// the same internal port, before Lifetime runs out.
+//
+// An internalPort of 0 is outside RFC 6886, but ProtonVPN's gateways take it to
+// mean "the same port number as the assigned public port".
 func (c *Client) AddMapping(ctx context.Context, proto Protocol, internalPort, suggestedExternal uint16, lifetime time.Duration) (*Mapping, error) {
-	if internalPort == 0 {
-		return nil, errors.New("internal port must not be zero")
-	}
 	seconds := uint32(lifetime / time.Second)
 	if seconds == 0 {
-		return nil, errors.New("lifetime must be at least one second; use DeleteMapping to remove a mapping")
+		return nil, errors.New("lifetime must be at least one second")
 	}
 	return c.mapping(ctx, proto, internalPort, suggestedExternal, seconds)
-}
-
-// DeleteMapping removes the mapping for internalPort.
-func (c *Client) DeleteMapping(ctx context.Context, proto Protocol, internalPort uint16) error {
-	_, err := c.mapping(ctx, proto, internalPort, 0, 0)
-	return err
 }
 
 func (c *Client) mapping(ctx context.Context, proto Protocol, internalPort, suggestedExternal uint16, lifetime uint32) (*Mapping, error) {

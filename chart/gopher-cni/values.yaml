@@ -36,6 +36,12 @@ installer:
   podAnnotations: {}
   podLabels: {}
 
+  # Run the installer on the host network, so that it does not depend on the CNI
+  # chain it installs. Needed when the primary CNI lists gopher-cni in its own
+  # chain (for example, Cilium configured through cni.configMap); otherwise a new
+  # node or a rollout leaves the installer unable to start.
+  hostNetwork: true
+
   # Pod security context
   podSecurityContext: {}
 
