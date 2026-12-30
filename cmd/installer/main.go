@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -28,6 +29,8 @@ type config struct {
 	UDSSocketAddress string
 	LogLevel         string
 	LogFormat        string
+	NodeName         string
+	RecoverPods      bool
 }
 
 func loadConfig() (*config, error) {
@@ -39,7 +42,14 @@ func loadConfig() (*config, error) {
 		UDSSocketAddress: utils.GetEnv("UDS_SOCKET_ADDRESS", "/var/run/gopher-cni/log.sock"),
 		LogLevel:         utils.GetEnv("LOG_LEVEL", "info"),
 		LogFormat:        utils.GetEnv("LOG_FORMAT", "text"),
+		NodeName:         utils.GetEnv("NODE_NAME", ""),
 	}
+
+	recoverPods, err := strconv.ParseBool(utils.GetEnv("RECOVER_PODS", "true"))
+	if err != nil {
+		return nil, fmt.Errorf("RECOVER_PODS must be true or false: %w", err)
+	}
+	c.RecoverPods = recoverPods
 
 	if c.CNIBinSourceDir == "" {
 		return nil, fmt.Errorf("CNI_BIN_SOURCE_DIR is required")
@@ -86,6 +96,8 @@ func main() {
 			CNIBinTargetDir:  cfg.CNIBinTargetDir,
 			UDSSocketAddress: cfg.UDSSocketAddress,
 			LogLevel:         logging.New().Level(),
+			NodeName:         cfg.NodeName,
+			RecoverPods:      cfg.RecoverPods,
 		})
 		if lErr := installer.Install(ctx); lErr != nil {
 			lErr.Print()

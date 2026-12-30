@@ -62,4 +62,11 @@ type Config struct {
 	// UDSSocketAddress is the Unix Domain Socket address that the CNI plugin will use
 	// to send logs to the centralized logging service.
 	UDSSocketAddress string
+
+	// NodeName is the name of the node the installer runs on. Required for RecoverPods.
+	NodeName string
+
+	// RecoverPods controls whether pods that started on this node before the plugin was
+	// installed, and so have no WireGuard interface, are evicted to be recreated.
+	RecoverPods bool
 }

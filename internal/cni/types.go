@@ -65,6 +65,10 @@ const (
 	// PluginBinaryName is the name of the CNI plugin binary
 	PluginBinaryName = "gopher-cni"
 
+	// ValidatorContainerName is the name of the init container, injected by the webhook,
+	// that fails if the WireGuard interface is missing
+	ValidatorContainerName = "gopher-cni-validator"
+
 	// InterfaceName is the name of the WireGuard interface
 	InterfaceName = "gcni0"
 )

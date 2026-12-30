@@ -57,6 +57,12 @@ spec:
           value: {{ .Values.installer.config.cniBinTargetDir }}
         - name: UDS_SOCKET_ADDRESS
           value: {{ printf "%s/log.sock" .Values.installer.config.udsSocketDir }}
+        - name: RECOVER_PODS
+          value: {{ .Values.installer.recoverPods | quote }}
+        - name: NODE_NAME
+          valueFrom:
+            fieldRef:
+              fieldPath: spec.nodeName
         resources:
           {{- toYaml .Values.installer.resources | nindent 10 }}
         securityContext:

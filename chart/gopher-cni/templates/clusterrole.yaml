@@ -14,3 +14,12 @@ rules:
   verbs:
     - get
     - list
+{{- if .Values.installer.recoverPods }}
+# Lets the installer recreate pods that started before the plugin was installed
+- apiGroups:
+    - ""
+  resources:
+    - pods/eviction
+  verbs:
+    - create
+{{- end }}

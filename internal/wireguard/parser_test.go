@@ -1,6 +1,7 @@
 package wireguard
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -53,9 +54,9 @@ ListenPort = 51820`,
 				if len(cfg.Addresses) != 1 {
 					t.Fatalf("expected 1 address, got %d", len(cfg.Addresses))
 				}
-				// net.ParseCIDR normalizes the IP to the network address
-				if cfg.Addresses[0].String() != "10.0.0.0/24" {
-					t.Errorf("expected address 10.0.0.0/24, got %s", cfg.Addresses[0].String())
+				// The host part must be kept: it is the tunnel source address
+				if cfg.Addresses[0].String() != "10.0.0.1/24" {
+					t.Errorf("expected address 10.0.0.1/24, got %s", cfg.Addresses[0].String())
 				}
 			},
 		},
@@ -177,8 +178,8 @@ Address = 10.0.0.1/24, 10.0.0.2/32`,
 				if len(cfg.Addresses) != 2 {
 					t.Fatalf("expected 2 addresses, got %d", len(cfg.Addresses))
 				}
-				if cfg.Addresses[0].String() != "10.0.0.0/24" {
-					t.Errorf("expected first address 10.0.0.0/24, got %s", cfg.Addresses[0].String())
+				if cfg.Addresses[0].String() != "10.0.0.1/24" {
+					t.Errorf("expected first address 10.0.0.1/24, got %s", cfg.Addresses[0].String())
 				}
 				if cfg.Addresses[1].String() != "10.0.0.2/32" {
 					t.Errorf("expected second address 10.0.0.2/32, got %s", cfg.Addresses[1].String())
@@ -195,8 +196,8 @@ Address = fd00::1/128, 10.0.0.1/24`,
 				if len(cfg.Addresses) != 1 {
 					t.Fatalf("expected 1 IPv4 address, got %d", len(cfg.Addresses))
 				}
-				if cfg.Addresses[0].String() != "10.0.0.0/24" {
-					t.Errorf("expected address 10.0.0.0/24, got %s", cfg.Addresses[0].String())
+				if cfg.Addresses[0].String() != "10.0.0.1/24" {
+					t.Errorf("expected address 10.0.0.1/24, got %s", cfg.Addresses[0].String())
 				}
 			},
 		},
@@ -287,5 +288,27 @@ AllowedIPs = 10.0.0.2/32
 	}
 	if len(cfg.WGConfig.Peers) != 1 {
 		t.Errorf("expected 1 peer, got %d", len(cfg.WGConfig.Peers))
+	}
+}
+
+// The interface keeps the host address, but routes need the subnet.
+func TestProtectedNets(t *testing.T) {
+	cfg, err := ParseConfig([]byte(`[Interface]
+PrivateKey = ` + testPrivateKey + `
+Address = 10.0.0.2/24, 10.1.0.2
+DNS = 10.0.0.1`))
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	var got []string
+	for _, n := range cfg.ProtectedNets() {
+		got = append(got, n.String())
+	}
+	want := []string{"10.0.0.0/24", "10.1.0.2/32", "10.0.0.1/32"}
+	if !slices.Equal(got, want) {
+		t.Errorf("expected protected nets %v, got %v", want, got)
+	}
+	if addr := cfg.Addresses[0].String(); addr != "10.0.0.2/24" {
+		t.Errorf("ProtectedNets must not change the interface address, got %s", addr)
 	}
 }

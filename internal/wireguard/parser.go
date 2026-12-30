@@ -119,7 +119,7 @@ func parseInterfaceKey(config *wgtypes.Config, addresses *[]*net.IPNet, dns *[]n
 
 	case "address":
 		// TODO: support IPv6 addresses
-		parsed, err := utils.ParseIPOrCIDRList(value)
+		parsed, err := utils.ParseIPPrefixList(value)
 		if err != nil {
 			return fmt.Errorf("line %d: invalid address: %w", lineNum, err)
 		}
