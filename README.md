@@ -108,24 +108,16 @@ annotations:
 
 The CNI plugin automatically installs protected routes via the WireGuard interface for all WireGuard addresses and DNS servers, so split-tunnel CIDRs cannot accidentally capture that traffic. The validating webhook enforces this: split-tunnel CIDRs that are the same or more specific than a protected route are always rejected; less-specific overlaps are rejected by default but can be explicitly permitted with `gopher.cni/split-tunnel-overlap: "allow"`.
 
-### Daemon Flags
+### Installation Options
 
-```bash
---port=8443                             # Webhook server port
---tls-cert=/etc/webhook/certs/tls.crt  # TLS certificate path
---tls-key=/etc/webhook/certs/tls.key   # TLS private key path
---image=gopher-cni:latest               # Image for injected containers
---cni-bin-path=/opt/cni/bin            # Host path for CNI binaries
---cni-config-path=/etc/cni/net.d       # Host path for CNI configuration
-```
-
-All flags can also be set via environment variables (`WEBHOOK_PORT`, `WEBHOOK_IMAGE`, `TLS_CERT_PATH`, `TLS_KEY_PATH`, `CNI_BIN_PATH`, `CNI_CONFIG_PATH`).
+The installer and the webhook are configured through the values of the [Helm chart](chart/gopher-cni/README.md#configuration).
 
 ## Troubleshooting
 
 Common issues:
 
 - **Pod rejected at admission** — check the rejection message; it will identify the specific annotation that failed validation
+- **Pod stuck in `ContainerCreating`** — check the CNI plugin's logs. The installer pod on the same node logs the outcome of each operation: `kubectl logs -n gopher-cni <installer-pod> | grep cni-plugin`. Set the chart's `logLevel` to `debug` for more detail
 - **WireGuard tunnel not established** — verify the secret exists in the pod's namespace and the `wg.conf` is valid
 - **DNS not resolving** — confirm the WireGuard config includes a `DNS =` line; to keep cluster names resolvable, use `gopher.cni/split-tunnel-dns-zones` (see [Split DNS](docs/CONFIGURATION.md#split-dns))
 - **Certificate not ready** — check cert-manager logs and `kubectl describe certificate -n gopher-cni-system`
@@ -133,6 +125,7 @@ Common issues:
 ## Documentation
 
 - [Configuration Reference](docs/CONFIGURATION.md) — all labels, annotations, and WireGuard secret format
+- [Metrics](docs/METRICS.md) — Prometheus metrics and example alerts
 - [Helm Chart](chart/gopher-cni/README.md) — Helm values and installation options
 - [Developer Guide](docs/DEV.md) — building, testing, and running locally
 - [Changelog](CHANGELOG.md)

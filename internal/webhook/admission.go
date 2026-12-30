@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,13 +15,13 @@ import (
 
 // serveAdmission handles the HTTP boilerplate shared by all admission webhook endpoints:
 // body reading, Content-Type validation, AdmissionReview decoding, nil-request guard,
-// response encoding, and UID propagation. handler is called with the decoded review
-// and its response is sent back to the API server.
+// response encoding, and UID propagation. handler is called with the request's context
+// and the decoded review, and its response is sent back to the API server.
 func serveAdmission(
 	w http.ResponseWriter,
 	r *http.Request,
 	logger *slog.Logger,
-	handler func(*admissionv1.AdmissionReview) *admissionv1.AdmissionResponse,
+	handler func(context.Context, *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse,
 ) {
 	logger.Debug("handling admission request", "method", r.Method, "path", r.URL.Path)
 
@@ -50,7 +51,7 @@ func serveAdmission(
 		return
 	}
 
-	response := handler(&admissionReview)
+	response := handler(r.Context(), &admissionReview)
 
 	responseReview := admissionv1.AdmissionReview{
 		TypeMeta: metav1.TypeMeta{

@@ -49,10 +49,19 @@ spec:
           value: {{ .Values.webhook.config.tls.certPath }}
         - name: WEBHOOK_TLS_KEY_PATH
           value: {{ .Values.webhook.config.tls.keyPath }}
+        {{- if .Values.metrics.webhook.enabled }}
+        - name: METRICS_PORT
+          value: {{ .Values.metrics.webhook.port | quote }}
+        {{- end }}
         ports:
         - name: webhook
           containerPort: {{ .Values.webhook.config.port }}
           protocol: TCP
+        {{- if .Values.metrics.webhook.enabled }}
+        - name: metrics
+          containerPort: {{ .Values.metrics.webhook.port }}
+          protocol: TCP
+        {{- end }}
         livenessProbe:
           {{- toYaml .Values.webhook.livenessProbe | nindent 10 }}
         readinessProbe:

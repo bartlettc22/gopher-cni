@@ -46,10 +46,7 @@ func TestProcessLog_ValidJSON(t *testing.T) {
 		"key1":  "value1",
 		"key2":  42,
 	}
-	jsonData, err := json.Marshal(logData)
-	require.NoError(t, err)
-
-	logger.processLog(jsonData)
+	logger.processLog(logData)
 
 	// Verify output was written
 	assert.NotEmpty(t, buf.String(), "should have written log output")
@@ -62,21 +59,62 @@ func TestProcessLog_ValidJSON(t *testing.T) {
 	assert.Contains(t, output, "value1")
 }
 
-// TestProcessLog_InvalidJSON tests handling of malformed JSON
-func TestProcessLog_InvalidJSON(t *testing.T) {
+// TestHandleLog_InvalidJSON tests that malformed requests are rejected as a whole, so
+// that the plugin knows to log the lines elsewhere
+func TestHandleLog_InvalidJSON(t *testing.T) {
 	var buf bytes.Buffer
 	logger := &UDSLogger{
 		serverLogger:        logging.New("component", "test"),
 		pluginLoggerHandler: slog.NewJSONHandler(&buf, nil),
 	}
 
-	invalidJSON := []byte(`{invalid json}`)
+	for _, body := range []string{`{invalid json}`, `{"msg":"ok","level":"INFO"}` + "\n{"} {
+		w := httptest.NewRecorder()
+		logger.handleLog(w, httptest.NewRequest(http.MethodPost, UDSLogPath, strings.NewReader(body)))
 
-	// Should not panic
-	logger.processLog(invalidJSON)
+		assert.Equal(t, http.StatusBadRequest, w.Code)
+		assert.Empty(t, buf.String())
+	}
+}
 
-	// No output should be written for invalid JSON
-	assert.Empty(t, buf.String())
+// TestHandleLog_MultipleLines tests that lines are logged in order, with their attributes
+// in a consistent order
+func TestHandleLog_MultipleLines(t *testing.T) {
+	var buf bytes.Buffer
+	logger := &UDSLogger{
+		serverLogger:        logging.New("component", "test"),
+		pluginLoggerHandler: slog.NewJSONHandler(&buf, nil),
+	}
+
+	body := `{"msg":"first","level":"INFO","time":"2026-01-02T03:04:05Z","c":1,"a":2,"b":3}
+{"msg":"second","level":"DEBUG","time":"2026-01-02T03:04:06Z"}
+`
+	w := httptest.NewRecorder()
+	logger.handleLog(w, httptest.NewRequest(http.MethodPost, UDSLogPath, strings.NewReader(body)))
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Equal(t, `{"time":"2026-01-02T03:04:05Z","level":"INFO","msg":"first","component":"cni-plugin","a":2,"b":3,"c":1}
+{"time":"2026-01-02T03:04:06Z","level":"DEBUG","msg":"second","component":"cni-plugin"}
+`, buf.String())
+}
+
+// TestHandleOperation tests that valid operations are passed on
+func TestHandleOperation(t *testing.T) {
+	var got []Operation
+	logger := NewUDSLogger()
+	send := func(body string) int {
+		w := httptest.NewRecorder()
+		logger.loggingServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, UDSOperationPath, strings.NewReader(body)))
+		return w.Code
+	}
+
+	const valid = `{"command":"ADD","outcome":"configured","duration_seconds":0.25}`
+	assert.Equal(t, http.StatusOK, send(valid), "must be accepted even if metrics are disabled")
+
+	logger.OnOperation = func(op Operation) { got = append(got, op) }
+	assert.Equal(t, http.StatusOK, send(valid))
+	assert.Equal(t, http.StatusBadRequest, send("{invalid"))
+	assert.Equal(t, []Operation{{Command: "ADD", Outcome: OutcomeConfigured, DurationSeconds: 0.25}}, got)
 }
 
 // TestProcessLog_MissingFields tests handling of incomplete log data
@@ -91,10 +129,7 @@ func TestProcessLog_MissingFields(t *testing.T) {
 	logData := map[string]any{
 		"msg": "minimal message",
 	}
-	jsonData, err := json.Marshal(logData)
-	require.NoError(t, err)
-
-	logger.processLog(jsonData)
+	logger.processLog(logData)
 
 	// Should still process and write output
 	assert.NotEmpty(t, buf.String())
@@ -117,10 +152,7 @@ func TestProcessLog_AllLogLevels(t *testing.T) {
 				"level": level,
 				"time":  time.Now().Format(time.RFC3339Nano),
 			}
-			jsonData, err := json.Marshal(logData)
-			require.NoError(t, err)
-
-			logger.processLog(jsonData)
+			logger.processLog(logData)
 
 			assert.NotEmpty(t, buf.String())
 			assert.Contains(t, buf.String(), "test message")
@@ -141,11 +173,8 @@ func TestProcessLog_InvalidTime(t *testing.T) {
 		"level": "INFO",
 		"time":  "invalid-timestamp",
 	}
-	jsonData, err := json.Marshal(logData)
-	require.NoError(t, err)
-
 	// Should fall back to time.Now() and not panic
-	logger.processLog(jsonData)
+	logger.processLog(logData)
 
 	assert.NotEmpty(t, buf.String())
 	assert.Contains(t, buf.String(), "test message")
@@ -516,10 +545,7 @@ func TestProcessLog_ExtraAttributes(t *testing.T) {
 		"namespace": "default",
 		"pod":       "test-pod",
 	}
-	jsonData, err := json.Marshal(logData)
-	require.NoError(t, err)
-
-	logger.processLog(jsonData)
+	logger.processLog(logData)
 
 	output := buf.String()
 	assert.Contains(t, output, "custom1")
@@ -548,10 +574,8 @@ func BenchmarkProcessLog(b *testing.B) {
 		"key1":  "value1",
 		"key2":  42,
 	}
-	jsonData, _ := json.Marshal(logData)
-
 	for b.Loop() {
-		logger.processLog(jsonData)
+		logger.processLog(logData)
 	}
 }
 

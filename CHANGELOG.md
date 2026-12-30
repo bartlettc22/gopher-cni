@@ -2,6 +2,33 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.14.0]
+
+### Added
+- Prometheus metrics, off by default. `metrics.plugin.enabled` serves the count, outcome and duration of the CNI plugin's operations on each node. It adds a small DaemonSet on the pod network, so that no port is opened on the nodes. `metrics.webhook.enabled` serves the number of admission requests that the webhook allowed and denied. `metrics.podMonitor.enabled` creates a PodMonitor for the Prometheus Operator. See [docs/METRICS.md](docs/METRICS.md)
+- The CNI plugin now logs one line for each ADD, DEL and CHECK at the default `info` level, with the pod, the outcome and how long it took. ADD also says whether the pod was `configured` or `skipped`. Previously only errors from ADD were logged. The lines appear in the logs of the installer pod on the same node, with `component=cni-plugin`. Successful STATUS calls are still logged only at `debug`, because the container runtime makes them every few seconds. See #14
+
+### Changed
+- Pods can no longer use their own IP as the source address to reach destinations outside the tunnel, unless those are in the pod's own subnet or in `gopher.cni/split-tunnel-cidrs`. This also applies to applications that bind to the `eth0` interface, including for multicast. Applications that do either to reach other pods or services may need the cluster's CIDRs in that annotation
+- Nodes must support nftables and connection tracking (`nf_tables` and `nf_conntrack`), which common distributions do. If they don't, pods that use gopher-cni fail to start
+- The plugin's error log lines now have the message `CNI <command> failed`, with the full reason in the `error` attribute. Previously the message was the step that failed
+- The `args` and `path` attributes are now only on the `debug` line for each request, instead of on every line. The `namespace` and `pod` attributes are now on every line for a pod
+- The chart's `ClusterRole` no longer allows `list` on secrets and services, which gopher-cni never used. The service account's token is written to every node, and could be used to read every secret in the cluster with a single request. It can still `get` a secret by name
+
+### Fixed
+- **Security:** Applications that bind outgoing connections to the pod's own IP, for example through a `POD_IP` environment variable, no longer send that traffic outside the tunnel, unencrypted. This affected every version since 0.10.0, in both CNI modes. The same now applies to applications that bind to the `eth0` interface, whose traffic could leave outside the tunnel with some primary CNIs, such as Calico. Applications that don't bind outgoing connections to an address or interface, which is most of them, were not affected. Replies to connections that arrive on `eth0` still leave through it. Recreate running pods after upgrading to apply the fix
+- The plugin now logs errors in its network config. Previously they were only returned to the container runtime
+- The plugin's logs are no longer lost if the installer pod can't be reached, for example while it restarts. They are written to stderr instead, which containerd includes in its own log if the operation succeeds. If the operation fails, containerd discards them and reports only the error
+- A log server that doesn't respond no longer slows down pod creation and deletion by up to 2 seconds for each log line. Logs are now sent in the background, and can delay an operation by at most half a second in total
+- The webhook's Kubernetes API calls are now cancelled when the admission request that needs them is cancelled or times out. Previously they kept running after the API server had given up on the request
+- The installer now replaces the plugin binary, its kubeconfig and the CNI config file atomically. Previously it wrote them in place, so the container runtime could read a partly written file, and installing failed with `text file busy` if the plugin was running at the time
+- If the installer can't remove the plugin from the CNI config when it stops, it now keeps the plugin's binary and kubeconfig. Previously it deleted them anyway, so no new pod could start on the node until the installer ran again
+- If the installer fails before it reaches the CNI config, it now removes an entry left there by an earlier installer that was killed. Previously it deleted the plugin's binary but left the entry, so no new pod could start on the node until an install succeeded
+- The installer now stops promptly, and removes the files it installed, if it is told to stop while waiting for the primary CNI's config file. Previously it kept waiting until it was forced to exit after 15 seconds, and left the plugin's binary and kubeconfig on the node
+- While waiting for that file, the installer no longer logs a warning every second if the first CNI config file isn't a `.conflist`. The readiness probe now also reports this as the reason that the installer isn't ready
+- Installing the chart from a local checkout no longer tries to pull images with a tag that doesn't exist (`0.13.0` instead of `v0.13.0`). The published chart was not affected
+- In dual-stack clusters, a pod's IPv6 traffic no longer bypasses the tunnel through `eth0`. The tunnel carries only IPv4, so the plugin now rejects IPv6 traffic, except to networks that the pod has a more specific route to, such as its own subnet. Pods can also no longer reply to IPv6 connections from other networks. See [IPv6](docs/CONFIGURATION.md#ipv6)
+
 ## [0.13.0]
 
 ### Added

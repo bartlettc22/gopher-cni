@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -35,11 +36,15 @@ func NewMutateHandler(config *WebhookConfig) *MutateHandler {
 
 // ServeHTTP implements the http.Handler interface
 func (h *MutateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	serveAdmission(w, r, mutateLogger, h.mutate)
+	serveAdmission(w, r, mutateLogger, func(ctx context.Context, ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
+		response := h.mutate(ctx, ar)
+		h.Config.Metrics.Observe("mutate", response)
+		return response
+	})
 }
 
 // mutate processes the admission review and returns a response
-func (h *MutateHandler) mutate(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
+func (h *MutateHandler) mutate(ctx context.Context, ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
 	// Only mutate on CREATE. Injected containers, volumes and DNS settings are
 	// immutable once the pod exists, and re-applying them on UPDATE would
 	// conflict with what was injected at creation and deny the update.
@@ -71,7 +76,7 @@ func (h *MutateHandler) mutate(ar *admissionv1.AdmissionReview) *admissionv1.Adm
 		}
 	}
 
-	patches, err := h.createPatches(pod)
+	patches, err := h.createPatches(ctx, pod)
 	if err != nil {
 		return &admissionv1.AdmissionResponse{
 			Allowed: false,
@@ -108,7 +113,7 @@ func (h *MutateHandler) mutate(ar *admissionv1.AdmissionReview) *admissionv1.Adm
 }
 
 // createPatches creates JSON patches for the pod
-func (h *MutateHandler) createPatches(pod *corev1.Pod) ([]PatchOperation, error) {
+func (h *MutateHandler) createPatches(ctx context.Context, pod *corev1.Pod) ([]PatchOperation, error) {
 	var patches []PatchOperation
 
 	mutateLogger.Debug("mutating pod", "namespace", pod.Namespace, "name", pod.Name)
@@ -119,13 +124,13 @@ func (h *MutateHandler) createPatches(pod *corev1.Pod) ([]PatchOperation, error)
 	}
 	patches = append(patches, initPatches...)
 
-	dnsPatches, err := h.createDNSPatches(pod)
+	dnsPatches, err := h.createDNSPatches(ctx, pod)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create DNS patches: %w", err)
 	}
 	patches = append(patches, dnsPatches...)
 
-	natPMPPatches, err := h.createNATPMPPatches(pod, volumesExist(pod, patches))
+	natPMPPatches, err := h.createNATPMPPatches(ctx, pod, volumesExist(pod, patches))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create NAT-PMP patches: %w", err)
 	}

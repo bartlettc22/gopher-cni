@@ -103,7 +103,7 @@ func createKubeconfigFile(cfg *Config, saToken string) (kubeconfigFilepath strin
 
 	kubeconfigFilepath = filepath.Join(cfg.MountedHostDir, cfg.CNINetDir, cfg.KubeconfigFilename)
 	log.Info("writing kubeconfig file", "path", kubeconfigFilepath, "contents", kcbbToPrint.String())
-	if err = os.WriteFile(kubeconfigFilepath, kcbb.Bytes(), os.FileMode(cfg.KubeconfigMode)); err != nil {
+	if err = writeFileAtomic(kubeconfigFilepath, &kcbb, os.FileMode(cfg.KubeconfigMode)); err != nil {
 		return "", err
 	}
 	log.Debug("wrote kubeconfig file", "path", kubeconfigFilepath)

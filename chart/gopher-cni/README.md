@@ -72,6 +72,25 @@ The following table lists the configurable parameters of the Gopher CNI chart an
 | `serviceAccount.annotations` | Annotations for the service account, which the installer and webhook share | `{}` |
 | `serviceAccount.name` | Service account name | `""` (generated from the release name) |
 
+### Metrics
+
+See [Metrics](../../docs/METRICS.md) for the metrics and example alerts.
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `metrics.plugin.enabled` | Serve metrics about the CNI plugin's operations. Runs a second DaemonSet, on the pod network, on the same nodes as the installer | `false` |
+| `metrics.plugin.port` | Port that the exporter pods listen on | `9465` |
+| `metrics.plugin.podAnnotations` | Annotations added to the exporter pods | `{}` |
+| `metrics.plugin.podLabels` | Labels added to the exporter pods | `{}` |
+| `metrics.plugin.podSecurityContext` | Pod-level security context | `{}` |
+| `metrics.plugin.securityContext` | Container-level security context | non-root user `65534`, read-only root filesystem, no capabilities or privilege escalation |
+| `metrics.plugin.resources` | Resource requests and limits | `{}` |
+| `metrics.webhook.enabled` | Serve metrics about admission requests from the webhook pods | `false` |
+| `metrics.webhook.port` | Port that the webhook pods serve metrics on | `9465` |
+| `metrics.podMonitor.enabled` | Create a PodMonitor for the Prometheus Operator. Requires `metrics.plugin.enabled` or `metrics.webhook.enabled` | `false` |
+| `metrics.podMonitor.interval` | Scrape interval | `""` (that of Prometheus) |
+| `metrics.podMonitor.labels` | Extra labels for the PodMonitor, for example to match the `podMonitorSelector` of Prometheus | `{}` |
+
 ### Installer
 
 The DaemonSet that installs the CNI plugin on every node.

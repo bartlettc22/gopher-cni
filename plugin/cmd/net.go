@@ -77,16 +77,24 @@ func setupWGViaHost(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgA
 		if err := replaceDefaultRoute(wgLink); err != nil {
 			return err
 		}
+		if err := blockIPv6(); err != nil {
+			return err
+		}
 		if err := addProtectedRoutes(wgLink, protectedNets); err != nil {
 			return err
 		}
 
-		// 6. Policy route: replies to eth0-addressed traffic go back out eth0, not wg0.
+		// 6. Policy route: replies to connections that arrived on eth0 go back out eth0.
 		if err := addEth0ReturnRoute(origDefault); err != nil {
 			return err
 		}
 
-		return addSplitTunnelRoutes(origDefault, splitTunnelCIDRs)
+		if err := addSplitTunnelRoutes(origDefault, splitTunnelCIDRs); err != nil {
+			return err
+		}
+
+		// 7. Nothing else may leave through eth0. This depends on the routes added above.
+		return blockEth0Bypass(origDefault.LinkIndex)
 	})
 }
 
@@ -139,16 +147,24 @@ func setupWGViaContainer(netNSName, wgIfaceName string, wgConfig *wgtypes.Config
 		if err := replaceDefaultRoute(wgLink); err != nil {
 			return err
 		}
+		if err := blockIPv6(); err != nil {
+			return err
+		}
 		if err := addProtectedRoutes(wgLink, protectedNets); err != nil {
 			return err
 		}
 
-		// 5. Policy route: replies to eth0-addressed traffic go back out eth0, not wg0.
+		// 5. Policy route: replies to connections that arrived on eth0 go back out eth0.
 		if err := addEth0ReturnRoute(defaultRoute); err != nil {
 			return err
 		}
 
-		return addSplitTunnelRoutes(defaultRoute, splitTunnelCIDRs)
+		if err := addSplitTunnelRoutes(defaultRoute, splitTunnelCIDRs); err != nil {
+			return err
+		}
+
+		// 6. Nothing else may leave through eth0. This depends on the routes added above.
+		return blockEth0Bypass(defaultRoute.LinkIndex)
 	})
 }
 
@@ -228,6 +244,42 @@ func replaceDefaultRoute(wgLink *netlink.Wireguard) error {
 	return nil
 }
 
+// blockIPv6 stops the pod's IPv6 traffic from bypassing the tunnel, which only carries
+// IPv4. It replaces the IPv6 default routes with one that rejects traffic. More specific
+// routes, such as the pod's own subnet, are kept, as they are for IPv4.
+//
+// It does this even if the pod has no IPv6 address, because it could still get one and a
+// default route later, from a router advertisement. The metric makes this route win then.
+//
+// The route is of type unreachable rather than blackhole, because connections over a
+// blackhole route fail with "invalid argument", which applications may not expect.
+func blockIPv6() error {
+	defaultDst := &net.IPNet{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}
+
+	// The original routes would still be used by sockets that are bound to an interface
+	for {
+		err := netlink.RouteDel(&netlink.Route{Dst: defaultDst})
+		if errors.Is(err, syscall.ESRCH) || errors.Is(err, syscall.ENOENT) {
+			break // none left; which error this is depends on the kernel version
+		}
+		if errors.Is(err, syscall.EOPNOTSUPP) || errors.Is(err, syscall.EAFNOSUPPORT) {
+			return nil // the kernel has no IPv6
+		}
+		if err != nil {
+			return fmt.Errorf("failed to delete IPv6 default route: %w", err)
+		}
+	}
+
+	if err := netlink.RouteAdd(&netlink.Route{
+		Dst:      defaultDst,
+		Type:     syscall.RTN_UNREACHABLE,
+		Priority: 1,
+	}); err != nil {
+		return fmt.Errorf("failed to add unreachable IPv6 default route: %w", err)
+	}
+	return nil
+}
+
 // addProtectedRoutes installs explicit routes for WireGuard addresses and DNS servers
 // via the WireGuard interface, ensuring they are not captured by any split-tunnel routes.
 // A route that already exists on the WireGuard interface is kept: the kernel adds one
@@ -280,51 +332,4 @@ func defaultRoute() (*netlink.Route, error) {
 		}
 	}
 	return nil, fmt.Errorf("no default route found")
-}
-
-const eth0ReturnTable = 100
-
-// addEth0ReturnRoute installs source-based policy routing to fix asymmetric routing
-// after the default route is replaced by wg0. Without this, replies to traffic that
-// arrived on eth0 are sent back out wg0, which the remote drops. We mirror the
-// original default route into a private table and add an ip rule per eth0 address so
-// those replies are looked up in that table and exit via eth0.
-func addEth0ReturnRoute(origDefault *netlink.Route) error {
-	eth0, err := netlink.LinkByIndex(origDefault.LinkIndex)
-	if err != nil {
-		return fmt.Errorf("failed to get eth0 link (index %d): %w", origDefault.LinkIndex, err)
-	}
-
-	addrs, err := netlink.AddrList(eth0, netlink.FAMILY_V4)
-	if err != nil {
-		return fmt.Errorf("failed to list eth0 addresses: %w", err)
-	}
-
-	// Preserve Gw and Scope from the original so the route is valid whether it
-	// used a gateway IP or was link-scoped (on-link).
-	_, defaultDst, _ := net.ParseCIDR("0.0.0.0/0")
-	if err := netlink.RouteAdd(&netlink.Route{
-		Table:     eth0ReturnTable,
-		LinkIndex: origDefault.LinkIndex,
-		Dst:       defaultDst,
-		Gw:        origDefault.Gw,
-		Scope:     origDefault.Scope,
-	}); err != nil {
-		return fmt.Errorf("failed to add eth0 return route to table %d: %w", eth0ReturnTable, err)
-	}
-
-	for _, addr := range addrs {
-		ip := addr.IP.To4()
-		if ip == nil {
-			continue
-		}
-		rule := netlink.NewRule()
-		rule.Table = eth0ReturnTable
-		rule.Src = &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)}
-		if err := netlink.RuleAdd(rule); err != nil {
-			return fmt.Errorf("failed to add ip rule for eth0 address %s: %w", ip, err)
-		}
-	}
-
-	return nil
 }

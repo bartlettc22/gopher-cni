@@ -1,0 +1,27 @@
+{{- if .Values.metrics.podMonitor.enabled }}
+{{- if not (or .Values.metrics.plugin.enabled .Values.metrics.webhook.enabled) }}
+{{- fail "metrics.podMonitor.enabled requires metrics.plugin.enabled or metrics.webhook.enabled" }}
+{{- end }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "gopher-cni.fullname" . }}
+  labels:
+    {{- include "gopher-cni.labels" . | nindent 4 }}
+    {{- with .Values.metrics.podMonitor.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  # Selects all pods of the release. Only those with metrics enabled have a metrics port.
+  selector:
+    matchLabels:
+      {{- include "gopher-cni.selectorLabels" . | nindent 6 }}
+  podMetricsEndpoints:
+  - port: metrics
+    {{- with .Values.metrics.podMonitor.interval }}
+    interval: {{ . }}
+    {{- end }}
+    relabelings:
+    - sourceLabels: [__meta_kubernetes_pod_node_name]
+      targetLabel: node
+{{- end }}

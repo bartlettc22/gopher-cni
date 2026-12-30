@@ -404,6 +404,8 @@ func installApp(ctx context.Context) error {
 		"--set", "sidecar.image.tag=integration",
 		"--set", "sidecar.image.pullPolicy=Never",
 		"--set", "webhook.certificate.enabled=false",
+		"--set", "metrics.plugin.enabled=true",
+		"--set", "metrics.webhook.enabled=true",
 		"--wait",
 		"--timeout", "2m",
 	)

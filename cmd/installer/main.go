@@ -13,6 +13,7 @@ import (
 
 	install "github.com/bartlettc22/gopher-cni/internal/installer"
 	"github.com/bartlettc22/gopher-cni/internal/logging"
+	"github.com/bartlettc22/gopher-cni/internal/metrics"
 	"github.com/bartlettc22/gopher-cni/internal/udslog"
 	"github.com/bartlettc22/gopher-cni/internal/utils"
 	"github.com/bartlettc22/gopher-cni/internal/version"
@@ -39,7 +40,7 @@ func loadConfig() (*config, error) {
 		CNINetDir:        utils.GetEnv("CNI_NET_DIR", "/etc/cni/net.d"),
 		CNIBinSourceDir:  utils.GetEnv("CNI_BIN_SOURCE_DIR", "/cni"),
 		CNIBinTargetDir:  utils.GetEnv("CNI_BIN_TARGET_DIR", "/opt/cni/bin"),
-		UDSSocketAddress: utils.GetEnv("UDS_SOCKET_ADDRESS", "/var/run/gopher-cni/log.sock"),
+		UDSSocketAddress: utils.GetEnv("UDS_SOCKET_ADDRESS", udslog.DefaultSocketAddress),
 		LogLevel:         utils.GetEnv("LOG_LEVEL", "info"),
 		LogFormat:        utils.GetEnv("LOG_FORMAT", "text"),
 		NodeName:         utils.GetEnv("NODE_NAME", ""),
@@ -89,13 +90,35 @@ func runReady() {
 	}
 }
 
+// runMetricsExporter implements the "metrics-exporter" subcommand, which serves the metrics
+// of the installer on the same node. It runs in a pod of its own, on the pod network.
+func runMetricsExporter() {
+	if err := logging.Configure(utils.GetEnv("LOG_LEVEL", "info"), utils.GetEnv("LOG_FORMAT", "text")); err != nil {
+		logging.Fatal(fmt.Errorf("failed to configure logger: %w", err))
+	}
+	log = slog.With("component", "metrics-exporter")
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	exporter := metrics.NewExporter(utils.GetEnv("UDS_SOCKET_ADDRESS", udslog.DefaultSocketAddress), log)
+	if err := metrics.Serve(ctx, utils.GetEnv("METRICS_PORT", 9465), exporter, log); err != nil {
+		logging.Fatal(fmt.Errorf("failed to serve metrics: %w", err))
+	}
+}
+
 func main() {
 	if len(os.Args) > 1 {
-		if len(os.Args) == 2 && os.Args[1] == "ready" {
-			runReady()
-			return
+		if len(os.Args) == 2 {
+			switch os.Args[1] {
+			case "ready":
+				runReady()
+				return
+			case "metrics-exporter":
+				runMetricsExporter()
+				return
+			}
 		}
-		logging.Fatal(fmt.Errorf("unknown arguments %q (the only subcommand is: ready)", os.Args[1:]))
+		logging.Fatal(fmt.Errorf("unknown arguments %q (the subcommands are: ready, metrics-exporter)", os.Args[1:]))
 	}
 
 	cfg, err := loadConfig()
@@ -113,8 +136,14 @@ func main() {
 	defer stop()
 	g, ctx := errgroup.WithContext(ctx)
 
+	udslogger := udslog.NewUDSLogger()
+	// Metrics are served on the socket only, as a port would be opened on the host's network.
+	// The metrics-exporter subcommand serves them on the pod network.
+	registry := metrics.NewRegistry()
+	udslogger.OnOperation = metrics.NewPlugin(registry).Observe
+	udslogger.Handle("GET "+metrics.Path, metrics.Handler(registry))
+
 	g.Go(func() error {
-		udslogger := udslog.NewUDSLogger()
 		if lErr := udslogger.StartUDSLogServer(ctx, filepath.Join(cfg.MountedHostDir, cfg.UDSSocketAddress)); lErr != nil {
 			lErr.Print()
 			return lErr.Error()

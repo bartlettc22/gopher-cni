@@ -111,16 +111,16 @@ func natPMPPod(annotations map[string]string, containers ...corev1.Container) *c
 // wgConf, and returns the pod with the patch applied.
 func mutatePod(t *testing.T, pod *corev1.Pod, wgConf []byte) *corev1.Pod {
 	t.Helper()
-	resp := mutateResponse(pod, wgConf)
+	resp := mutateResponse(t, pod, wgConf)
 	require.True(t, resp.Allowed, "mutation denied: %v", resp.Result)
 	require.NotNil(t, resp.Patch)
 	return applyPatch(t, pod, resp.Patch)
 }
 
-func mutateResponse(pod *corev1.Pod, wgConf []byte) *admissionv1.AdmissionResponse {
+func mutateResponse(t *testing.T, pod *corev1.Pod, wgConf []byte) *admissionv1.AdmissionResponse {
 	cfg := DefaultWebhookConfig()
 	cfg.KubeClient = newWebhookMockClient("default", "wgsecret", map[string][]byte{cni.SecretKeyWGConf: wgConf})
-	return NewMutateHandler(cfg).mutate(createAdmissionReview(pod))
+	return NewMutateHandler(cfg).mutate(t.Context(), createAdmissionReview(pod))
 }
 
 func findContainer(containers []corev1.Container, name string) *corev1.Container {
@@ -216,7 +216,7 @@ func TestNATPMP_NotEnabled(t *testing.T) {
 }
 
 func TestNATPMP_DeniedWithoutGateway(t *testing.T) {
-	resp := mutateResponse(natPMPPod(nil), wgConfWithDNS(""))
+	resp := mutateResponse(t, natPMPPod(nil), wgConfWithDNS(""))
 
 	assert.False(t, resp.Allowed)
 	require.NotNil(t, resp.Result)
@@ -225,7 +225,7 @@ func TestNATPMP_DeniedWithoutGateway(t *testing.T) {
 }
 
 func TestNATPMP_DeniedWithInvalidGateway(t *testing.T) {
-	resp := mutateResponse(natPMPPod(map[string]string{cni.AnnotationNATPMPGateway: "gateway.example"}), wgConfWithDNS("10.2.0.1"))
+	resp := mutateResponse(t, natPMPPod(map[string]string{cni.AnnotationNATPMPGateway: "gateway.example"}), wgConfWithDNS("10.2.0.1"))
 
 	assert.False(t, resp.Allowed)
 	require.NotNil(t, resp.Result)

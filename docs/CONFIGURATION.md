@@ -135,6 +135,42 @@ For example, with a WireGuard address of `10.2.0.0/24` and DNS server `10.2.0.1`
 | `10.2.0.1/32` | Same specificity as DNS `/32` | Always rejected |
 | `10.2.0.5/32` | More specific than WireGuard `/24` | Always rejected |
 
+## Traffic Outside the Tunnel
+Some traffic still uses the pod's original interface, `eth0`:
+- Replies to connections that arrive there, for example from the kubelet, or from other pods to a web interface. Only replies are allowed: new connections go through the tunnel, even if the application binds them to the pod's IP. The WireGuard server normally rejects those, and new connections from applications that bind to the `eth0` interface are dropped. To reach other pods or services in either way, add their networks to `split-tunnel-cidrs`.
+- Traffic to the pod's own subnet and to `split-tunnel-cidrs`.
+- Packets that an application builds itself and sends through a packet socket (`AF_PACKET`). This needs the `NET_RAW` capability, which many container runtimes grant by default. Drop it in the container's `securityContext` if you don't trust the application.
+
+To enforce this independently of the routing in the pod, add a NetworkPolicy, if your primary CNI supports them. In `pod-origin` mode it must allow the WireGuard endpoint:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: tunnel-only
+spec:
+  podSelector:
+    matchLabels:
+      gopher.cni/enabled: "true"
+  policyTypes: [Egress]
+  egress:
+  - to:
+    - ipBlock:
+        cidr: 198.51.100.1/32 # the WireGuard endpoint
+    ports:
+    - protocol: UDP
+      port: 51820
+```
+
+In `host-origin` mode the tunnel doesn't use the pod's network, so the policy can use `egress: []`. In both modes, also allow any networks in `split-tunnel-cidrs`, and the cluster DNS server if you use split DNS.
+
+## IPv6
+The tunnel carries only IPv4. To stop IPv6 traffic from bypassing it, the CNI plugin replaces the pod's IPv6 default route with one that rejects traffic, in both CNI modes. IPv6 connections fail immediately with "host is unreachable" (`EHOSTUNREACH`), so applications that also support IPv4 can fall back to it. This applies whether or not the pod has an IPv6 address.
+
+- IPv6 networks that the pod has a more specific route to, such as its own subnet, are still reachable directly.
+- The pod can't reply to IPv6 connections from anywhere else. On clusters where IPv6 is the primary address family, this can include the kubelet's health probes, depending on the routes that the primary CNI sets up.
+- `split-tunnel-cidrs` can't be used to allow IPv6 networks.
+
 ## DNS Tunneling
 When the WireGuard configuration includes a `DNS =` entry, the CNI plugin automatically configures the pod to use that DNS server. All DNS queries from the pod are routed through the WireGuard tunnel to the tunnel's DNS resolver.
 

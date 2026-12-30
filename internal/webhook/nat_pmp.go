@@ -1,6 +1,7 @@
 package webhook
 
 import (
+	"context"
 	"fmt"
 	"net"
 
@@ -27,7 +28,7 @@ func natPMPEnabled(annotations map[string]string) bool {
 // createNATPMPPatches injects a native sidecar that requests a forwarded port from
 // the VPN gateway with NAT-PMP, plus a shared volume, mounted read-only into every
 // app container, that the sidecar writes the assigned ports to.
-func (h *MutateHandler) createNATPMPPatches(pod *corev1.Pod, volumesExist bool) ([]PatchOperation, error) {
+func (h *MutateHandler) createNATPMPPatches(ctx context.Context, pod *corev1.Pod, volumesExist bool) ([]PatchOperation, error) {
 	if !natPMPEnabled(pod.Annotations) {
 		return nil, nil
 	}
@@ -35,7 +36,7 @@ func (h *MutateHandler) createNATPMPPatches(pod *corev1.Pod, volumesExist bool) 
 		return nil, fmt.Errorf("container named %q already exists in pod", NATPMPContainerName)
 	}
 
-	gateway, err := h.natPMPGateway(pod)
+	gateway, err := h.natPMPGateway(ctx, pod)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +66,7 @@ func (h *MutateHandler) createNATPMPPatches(pod *corev1.Pod, volumesExist bool) 
 
 // natPMPGateway returns the gateway address from the nat-pmp-gateway annotation,
 // or else the first DNS server in the WireGuard config.
-func (h *MutateHandler) natPMPGateway(pod *corev1.Pod) (string, error) {
+func (h *MutateHandler) natPMPGateway(ctx context.Context, pod *corev1.Pod) (string, error) {
 	if raw := pod.Annotations[cni.AnnotationNATPMPGateway]; raw != "" {
 		if err := validateNATPMPGateway(raw); err != nil {
 			return "", err
@@ -73,7 +74,7 @@ func (h *MutateHandler) natPMPGateway(pod *corev1.Pod) (string, error) {
 		return raw, nil
 	}
 
-	dnsServers, err := h.getTunnelDNSServers(pod.Namespace, pod.Annotations[cni.AnnotationWGConfSecret])
+	dnsServers, err := h.getTunnelDNSServers(ctx, pod.Namespace, pod.Annotations[cni.AnnotationWGConfSecret])
 	if err != nil {
 		return "", fmt.Errorf("failed to read DNS from WireGuard secret to use as the NAT-PMP gateway: %w", err)
 	}

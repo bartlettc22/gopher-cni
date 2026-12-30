@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"os/exec"
 	"time"
 )
 
@@ -131,6 +132,29 @@ func curlNginx(ctx context.Context, namespace, podName, nginxIP string, maxTimeS
 		fmt.Sprintf("http://%s/", nginxIP),
 	)
 	return err
+}
+
+// assertOnlyRepliesBypassTunnel verifies that a connection bound to the pod's IP can't
+// leave through eth0, while the pod still replies to connections that arrive there.
+func (s *IntegrationSuite) assertOnlyRepliesBypassTunnel(ctx context.Context, namespace, podName string) {
+	podIP, err := kubectl(ctx, "get", "pod/"+podName, "--namespace", namespace, "-o", "jsonpath={.status.podIP}")
+	s.Require().NoError(err)
+	nodeIP, err := kubectl(ctx, "get", "nodes",
+		"-o", `jsonpath={.items[0].status.addresses[?(@.type=="InternalIP")].address}`)
+	s.Require().NoError(err)
+
+	out, err := exec.CommandContext(ctx, "docker", "exec", k3dServerNode, "ping", "-c", "1", "-W", "5", podIP).CombinedOutput()
+	s.Require().NoError(err, "the pod must reply to the node: %s", out)
+
+	// The API server's port on the node can be reached both directly and through the tunnel
+	curlNode := func(args ...string) error {
+		_, err := kubectl(ctx, append([]string{"exec", podName, "--namespace", namespace, "--",
+			"curl", "-sk", "-o", "/dev/null", "--max-time", "5", "https://" + nodeIP + ":6443/"}, args...)...)
+		return err
+	}
+	s.Require().NoError(curlNode(), "the node must be reachable through the tunnel")
+	s.Require().Error(curlNode("--interface", podIP), "a connection bound to the pod's IP must not bypass the tunnel")
+	s.Require().Error(curlNode("--interface", "if!eth0"), "a connection bound to eth0 must not bypass the tunnel")
 }
 
 // applyDenyAllEgress applies a deny-all-egress NetworkPolicy to namespace.

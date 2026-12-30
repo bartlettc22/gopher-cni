@@ -225,7 +225,7 @@ func TestGetTunnelDNSServers(t *testing.T) {
 			config.KubeClient = client
 			handler := NewMutateHandler(config)
 
-			got, err := handler.getTunnelDNSServers("default", "wg-secret")
+			got, err := handler.getTunnelDNSServers(t.Context(), "default", "wg-secret")
 			require.NoError(t, err)
 			assert.Equal(t, tt.expectDNS, got)
 		})
@@ -242,7 +242,7 @@ func TestCreateDNSPatches_StandardTunnel(t *testing.T) {
 		handler := NewMutateHandler(config)
 
 		pod := tunnelDNSPod("default", "wg-secret")
-		patches, err := handler.createDNSPatches(pod)
+		patches, err := handler.createDNSPatches(t.Context(), pod)
 		require.NoError(t, err)
 		require.Len(t, patches, 2)
 
@@ -262,7 +262,7 @@ func TestCreateDNSPatches_StandardTunnel(t *testing.T) {
 		handler := NewMutateHandler(config)
 
 		pod := tunnelDNSPod("default", "wgsecret")
-		patches, err := handler.createDNSPatches(pod)
+		patches, err := handler.createDNSPatches(t.Context(), pod)
 		require.NoError(t, err)
 		assert.Empty(t, patches)
 	})
@@ -273,7 +273,7 @@ func TestCreateDNSPatches_StandardTunnel(t *testing.T) {
 		handler := NewMutateHandler(config)
 
 		pod := tunnelDNSPod("default", "missing-secret")
-		_, err := handler.createDNSPatches(pod)
+		_, err := handler.createDNSPatches(t.Context(), pod)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "missing-secret")
 	})
@@ -289,7 +289,7 @@ func TestCreateDNSPatches_SplitDNS(t *testing.T) {
 		handler := NewMutateHandler(config)
 
 		pod := splitDNSPod("default", "wg-secret", "cluster.local, corp.internal")
-		patches, err := handler.createDNSPatches(pod)
+		patches, err := handler.createDNSPatches(t.Context(), pod)
 		require.NoError(t, err)
 
 		// volume, config init container, coredns sidecar, dnsPolicy, dnsConfig
@@ -339,7 +339,7 @@ func TestCreateDNSPatches_SplitDNS(t *testing.T) {
 
 		pod := splitDNSPod("default", "wg-secret", "cluster.local")
 		pod.Spec.Volumes = []corev1.Volume{{Name: "existing-vol"}}
-		patches, err := handler.createDNSPatches(pod)
+		patches, err := handler.createDNSPatches(t.Context(), pod)
 		require.NoError(t, err)
 
 		volumePatch := findPatch(patches, "/spec/volumes/-")
@@ -353,7 +353,7 @@ func TestCreateDNSPatches_SplitDNS(t *testing.T) {
 		handler := NewMutateHandler(config)
 
 		pod := splitDNSPod("default", "wgsecret", "cluster.local")
-		patches, err := handler.createDNSPatches(pod)
+		patches, err := handler.createDNSPatches(t.Context(), pod)
 		require.NoError(t, err)
 
 		initPatch := findPatch(patches, "/spec/initContainers/-")
@@ -374,7 +374,7 @@ func TestCreateDNSPatches_SplitDNS(t *testing.T) {
 		handler := NewMutateHandler(config)
 
 		pod := splitDNSPod("default", "wg-secret", "cluster.local")
-		_, err := handler.createDNSPatches(pod)
+		_, err := handler.createDNSPatches(t.Context(), pod)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "kube-dns")
 	})
@@ -389,7 +389,7 @@ func TestCreateDNSPatches_SplitDNS(t *testing.T) {
 
 		pod := splitDNSPod("default", "wg-secret", "cluster.local")
 		pod.Spec.Containers = append(pod.Spec.Containers, corev1.Container{Name: CoreDNSContainerName})
-		_, err := handler.createDNSPatches(pod)
+		_, err := handler.createDNSPatches(t.Context(), pod)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), CoreDNSContainerName)
 	})

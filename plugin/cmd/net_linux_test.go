@@ -197,3 +197,73 @@ func TestAddProtectedRoutes_ConflictOnOtherInterface(t *testing.T) {
 
 	require.ErrorIs(t, addProtectedRoutes(link, []*net.IPNet{dst}), syscall.EEXIST)
 }
+
+// IPv6 traffic must not leave the pod outside the tunnel.
+func TestBlockIPv6(t *testing.T) {
+	outside := net.ParseIP("2001:db8:ffff::1")
+	defaultVia := func(eth0 netlink.Link, gw string, metric int) *netlink.Route {
+		return &netlink.Route{LinkIndex: eth0.Attrs().Index, Gw: net.ParseIP(gw), Priority: metric,
+			Dst: &net.IPNet{IP: net.IPv6zero, Mask: net.CIDRMask(0, 128)}}
+	}
+	// setup returns an eth0, with an IPv6 address unless address is empty
+	setup := func(t *testing.T, address string) netlink.Link {
+		enterNewNetNS(t)
+		eth0 := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "eth0"}, PeerName: "peer0"}
+		require.NoError(t, netlink.LinkAdd(eth0))
+		if address != "" {
+			addr, err := netlink.ParseAddr(address)
+			require.NoError(t, err)
+			addr.Flags = syscall.IFA_F_NODAD
+			require.NoError(t, netlink.AddrAdd(eth0, addr))
+		}
+		peer, err := netlink.LinkByName("peer0")
+		require.NoError(t, err)
+		require.NoError(t, netlink.LinkSetUp(peer))
+		require.NoError(t, netlink.LinkSetUp(eth0))
+		return eth0
+	}
+	requireBlocked := func(t *testing.T) {
+		t.Helper()
+		_, err := netlink.RouteGet(outside)
+		require.ErrorIs(t, err, syscall.EHOSTUNREACH)
+	}
+
+	t.Run("replaces all default routes", func(t *testing.T) {
+		eth0 := setup(t, "2001:db8::2/64")
+		require.NoError(t, netlink.RouteAdd(defaultVia(eth0, "2001:db8::1", 1024)))
+		require.NoError(t, netlink.RouteAdd(defaultVia(eth0, "2001:db8::3", 512)))
+		_, err := netlink.RouteGet(outside)
+		require.NoError(t, err, "must be reachable before")
+
+		require.NoError(t, blockIPv6())
+
+		requireBlocked(t)
+		_, err = netlink.RouteGetWithOptions(outside, &netlink.RouteGetOptions{Oif: "eth0"})
+		require.Error(t, err, "must be blocked for sockets bound to eth0")
+		routes, err := netlink.RouteGet(net.ParseIP("2001:db8::5"))
+		require.NoError(t, err, "the pod's own subnet must stay reachable")
+		assert.Equal(t, eth0.Attrs().Index, routes[0].LinkIndex)
+	})
+
+	t.Run("no address yet", func(t *testing.T) {
+		eth0 := setup(t, "")
+		require.NoError(t, blockIPv6())
+		requireBlocked(t)
+
+		// The pod gets an address and a default route later
+		addr, err := netlink.ParseAddr("2001:db8::2/64")
+		require.NoError(t, err)
+		addr.Flags = syscall.IFA_F_NODAD
+		require.NoError(t, netlink.AddrAdd(eth0, addr))
+		require.NoError(t, netlink.RouteAdd(defaultVia(eth0, "2001:db8::1", 1024)))
+		requireBlocked(t)
+	})
+
+	t.Run("IPv6 disabled by sysctl", func(t *testing.T) {
+		enterNewNetNS(t)
+		if err := os.WriteFile("/proc/sys/net/ipv6/conf/all/disable_ipv6", []byte("1"), 0o644); err != nil {
+			t.Skipf("cannot disable IPv6: %v", err)
+		}
+		require.NoError(t, blockIPv6())
+	})
+}

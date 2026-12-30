@@ -2,7 +2,6 @@ package install
 
 import (
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 )
@@ -28,36 +27,13 @@ func copyPluginBinary(srcFilePath string, dstDir string) error {
 }
 
 // copyFile copies a single file from src to dst with executable permissions (0755).
-// The file contents are synced to disk before returning to ensure durability.
+// dst is replaced atomically, so it can be a binary that is currently running.
 func copyFile(src, dst string) error {
-	// Open source file
 	srcFile, err := os.Open(src)
 	if err != nil {
 		return fmt.Errorf("failed to open file: %w", err)
 	}
 	defer srcFile.Close()
 
-	// Create destination file
-	dstFile, err := os.Create(dst)
-	if err != nil {
-		return fmt.Errorf("failed to create file: %w", err)
-	}
-	defer dstFile.Close()
-
-	// Copy contents
-	if _, err := io.Copy(dstFile, srcFile); err != nil {
-		return fmt.Errorf("failed to copy file: %w", err)
-	}
-
-	// Sync to ensure data is written to disk
-	if err := dstFile.Sync(); err != nil {
-		return fmt.Errorf("failed to sync file: %w", err)
-	}
-
-	// Make the binary executable
-	if err := os.Chmod(dst, 0o755); err != nil {
-		return fmt.Errorf("failed to chmod file: %w", err)
-	}
-
-	return nil
+	return writeFileAtomic(dst, srcFile, 0o755)
 }

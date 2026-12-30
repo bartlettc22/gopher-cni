@@ -7,6 +7,40 @@ fullnameOverride: ""
 logLevel: info
 logFormat: json
 
+# Prometheus metrics, served over plain HTTP at /metrics. See docs/METRICS.md
+metrics:
+  # Metrics about the CNI plugin's operations. Runs a second DaemonSet, on the pod network,
+  # that serves the metrics that each node's installer collects. No port is opened on the
+  # nodes. It uses the installer's image, nodeSelector, affinity and tolerations.
+  plugin:
+    enabled: false
+    port: 9465
+    podAnnotations: {}
+    podLabels: {}
+    podSecurityContext: {}
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 65534
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+    resources: {}
+
+  # Metrics about admission requests, served by the webhook pods
+  webhook:
+    enabled: false
+    port: 9465
+
+  # Create a PodMonitor for the metrics that are enabled, for clusters that run the
+  # Prometheus Operator
+  podMonitor:
+    enabled: false
+    # Scrape interval. Defaults to that of Prometheus
+    interval: ""
+    # Extra labels, for example to match the podMonitorSelector of Prometheus
+    labels: {}
+
 # Service account shared by both the installer DaemonSet and webhook Deployment
 serviceAccount:
   # Annotations to add to the service account
