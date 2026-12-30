@@ -81,7 +81,7 @@ Considerations:
 See https://www.wireguard.com/netns/ for more details.
 
 ### Host-Origin Mode
-In `host-origin` mode, the CNI plugin creates a WireGuard interface whose "birthplace" is outside the container and moved into the pod's network namespace.
+In `host-origin` mode, the CNI plugin creates the pod's WireGuard interface from the host's network namespace, so its "birthplace" is outside the container.
 
 In this mode, normal pod traffic will be tunneled and routed using the host's default route.  This bypasses the Kubernetes overlay network completely.
 

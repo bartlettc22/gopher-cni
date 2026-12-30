@@ -159,3 +159,18 @@ spec:
 	_, err = kubectl(ctx, "apply", "-f", netpolFile.Name())
 	return err
 }
+
+// kubectlApply applies a manifest in the given namespace.
+func kubectlApply(ctx context.Context, namespace, manifest string) error {
+	file, err := os.CreateTemp("", "manifest-*")
+	if err != nil {
+		return fmt.Errorf("create manifest temp file: %w", err)
+	}
+	defer os.Remove(file.Name())
+	if _, err := file.WriteString(manifest); err != nil {
+		return fmt.Errorf("write manifest: %w", err)
+	}
+	file.Close()
+	_, err = kubectl(ctx, "apply", "--namespace", namespace, "-f", file.Name())
+	return err
+}

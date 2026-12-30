@@ -2,8 +2,12 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
+	"log/slog"
 	"net"
+	"os"
 	"runtime"
+	"sync"
 	"syscall"
 	"testing"
 
@@ -39,6 +43,95 @@ func enterNewNetNS(t *testing.T) {
 		_ = orig.Close()
 		runtime.UnlockOSThread()
 	})
+}
+
+// newPodNetNS returns a network namespace with an eth0 and a default route, as the
+// primary CNI would leave it. The current namespace is unchanged.
+func newPodNetNS(t *testing.T) netns.NsHandle {
+	t.Helper()
+	host, err := netns.Get()
+	require.NoError(t, err)
+	defer host.Close()
+	pod, err := netns.New()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = pod.Close() })
+	defer func() { require.NoError(t, netns.Set(host)) }()
+
+	eth0 := &netlink.Veth{LinkAttrs: netlink.LinkAttrs{Name: "eth0"}, PeerName: "peer0"}
+	require.NoError(t, netlink.LinkAdd(eth0))
+	addr, err := netlink.ParseAddr("10.42.0.2/24")
+	require.NoError(t, err)
+	require.NoError(t, netlink.AddrAdd(eth0, addr))
+	require.NoError(t, netlink.LinkSetUp(eth0))
+	require.NoError(t, netlink.RouteAdd(&netlink.Route{LinkIndex: eth0.Attrs().Index, Gw: net.IPv4(10, 42, 0, 1)}))
+	return pod
+}
+
+// Pods that start at the same time must not interfere with each other, nor with an
+// interface of the same name on the host, as earlier versions could leave behind.
+func TestSetupWGViaHost_Concurrent(t *testing.T) {
+	enterNewNetNS(t)
+	host, err := netns.Get()
+	require.NoError(t, err)
+	defer host.Close()
+	if err := netlink.LinkAdd(&netlink.Wireguard{LinkAttrs: netlink.LinkAttrs{Name: "gcni0"}}); errors.Is(err, syscall.EOPNOTSUPP) {
+		t.Skip("kernel has no WireGuard support")
+	} else {
+		require.NoError(t, err)
+	}
+
+	linkNames := func() (names []string) {
+		links, err := netlink.LinkList()
+		require.NoError(t, err)
+		for _, link := range links {
+			names = append(names, link.Attrs().Name)
+		}
+		return names
+	}
+	before := linkNames()
+
+	const pods, basePort = 10, 51900
+	podNS := make([]netns.NsHandle, pods)
+	for i := range podNS {
+		podNS[i] = newPodNetNS(t)
+	}
+	key, err := wgtypes.GeneratePrivateKey()
+	require.NoError(t, err)
+
+	errs := make([]error, pods)
+	var wg sync.WaitGroup
+	for i := range podNS {
+		wg.Go(func() {
+			// Never unlocked, so that the thread is discarded instead of being reused.
+			runtime.LockOSThread()
+			if errs[i] = netns.Set(host); errs[i] != nil {
+				return
+			}
+			port := basePort + i
+			addr := &netlink.Addr{IPNet: &net.IPNet{IP: net.IPv4(10, 0, 0, 2), Mask: net.CIDRMask(32, 32)}}
+			errs[i] = setupWGViaHost(fmt.Sprintf("/proc/self/fd/%d", podNS[i]), "gcni0",
+				&wgtypes.Config{PrivateKey: &key, ListenPort: &port}, []*netlink.Addr{addr}, nil, nil, slog.New(slog.DiscardHandler))
+		})
+	}
+	wg.Wait()
+
+	// The tunnels' own traffic must use the host's network, so their sockets are there.
+	hostSockets, err := os.ReadFile("/proc/thread-self/net/udp")
+	require.NoError(t, err)
+	for i := range podNS {
+		require.NoError(t, errs[i], "pod %d", i)
+		assert.Contains(t, string(hostSockets), fmt.Sprintf(":%04X ", basePort+i), "pod %d's WireGuard socket must be on the host", i)
+
+		handle, err := netlink.NewHandleAt(podNS[i])
+		require.NoError(t, err)
+		link, err := handle.LinkByName("gcni0")
+		require.NoError(t, err, "pod %d", i)
+		routes, err := handle.RouteGet(net.IPv4(203, 0, 113, 7))
+		require.NoError(t, err)
+		assert.Equal(t, link.Attrs().Index, routes[0].LinkIndex, "pod %d's traffic must use the tunnel", i)
+		handle.Close()
+	}
+	assert.Equal(t, before, linkNames(), "nothing must be left on the host")
 }
 
 // Traffic into the tunnel must use the configured host address as its source,

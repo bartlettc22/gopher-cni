@@ -1,0 +1,15 @@
+{{- if .Values.webhook.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "gopher-cni.fullname" . }}-webhook
+  labels:
+    {{- include "gopher-cni.labels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ .Values.webhook.podDisruptionBudget.maxUnavailable }}
+  # Replicas that are not working must not stop a node from being drained
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  selector:
+    matchLabels:
+      {{- include "gopher-cni.webhookSelectorLabels" . | nindent 6 }}
+{{- end }}

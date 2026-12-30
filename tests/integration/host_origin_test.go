@@ -5,11 +5,13 @@ package integration
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 const (
 	hostOriginFullNamespace   = "gopher-cni-test-host-origin-full"
 	hostOriginPolicyNamespace = "gopher-cni-test-host-origin-policy"
+	hostOriginManyNamespace   = "gopher-cni-test-host-origin-many"
 )
 
 // TestHostOriginFull verifies the full connectivity path in host-origin mode:
@@ -78,4 +80,28 @@ func (s *IntegrationSuite) TestHostOriginPolicyNoEffect() {
 		"curl must succeed — deny-all-egress must not affect host-origin traffic exiting via host netns",
 	)
 	fmt.Println("Confirmed: deny-all-egress has no effect on host-origin WireGuard traffic")
+}
+
+// TestHostOriginConcurrent verifies that host-origin pods that start at the same time
+// on a node all get their WireGuard interface on the first attempt. The pods share a
+// WireGuard key, so only their setup is tested, not connectivity.
+func (s *IntegrationSuite) TestHostOriginConcurrent() {
+	ctx := context.Background()
+	s.createNamespace(ctx, hostOriginManyNamespace)
+	s.Require().NoError(createWGSecret(ctx, hostOriginManyNamespace, wgSecretName, minimalNoopWGConf))
+
+	manifest := fmt.Sprintf(`{"apiVersion":"apps/v1","kind":"Deployment","metadata":{"name":"many"},"spec":{
+		"replicas":10,"selector":{"matchLabels":{"app":"many"}},"template":{
+		"metadata":{"labels":{"app":"many","gopher.cni/enabled":"true"},
+			"annotations":{"gopher.cni/wgconf-secret":%q,"gopher.cni/cni-mode":"host-origin"}},
+		"spec":{"terminationGracePeriodSeconds":0,"containers":[{"name":"app","image":"registry.k8s.io/pause:3.9"}]}}}}`, wgSecretName)
+	s.Require().NoError(kubectlApply(ctx, hostOriginManyNamespace, manifest))
+	_, err := kubectl(ctx, "rollout", "status", "deployment/many", "--namespace", hostOriginManyNamespace, "--timeout", "120s")
+	s.Require().NoError(err)
+
+	// The kubelet retries failed setups, so the pods becoming ready isn't enough.
+	events, err := kubectl(ctx, "get", "events", "--namespace", hostOriginManyNamespace,
+		"--field-selector", "reason=FailedCreatePodSandBox", "-o", "jsonpath={.items[*].message}")
+	s.Require().NoError(err)
+	s.Empty(strings.TrimSpace(events), "no pod's network setup must fail")
 }

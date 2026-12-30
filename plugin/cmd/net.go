@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,36 +19,51 @@ import (
 // header + 16 auth tag + 4 type), so the maximum safe payload MTU is 1420.
 const wgMTU = 1420
 
-// Sets up a Wireguard interface inside the container by adding it to the host network namespace
-// then moving it to the desired namespace.  This creates an isolated Wireguard interface inside the container
-// that is not reliant/connected to the container's original interface.  The original interface is left intact
-// but could safely be removed if not needed.
+// Sets up a Wireguard interface inside the container that sends its encrypted traffic through the
+// host's network. A Wireguard interface always uses the network namespace it was created from for
+// that traffic, whichever namespace the interface itself is in. This makes it independent of the
+// container's original interface, which is left intact but could safely be removed if not needed.
+// Must be called from the host network namespace.
 func setupWGViaHost(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgAddrs []*netlink.Addr, protectedNets []*net.IPNet, splitTunnelCIDRs []*net.IPNet, log *slog.Logger) error {
 
-	// 1. Add the wireguard link (interface) to the current (host) network namespace
-	wgLink := &netlink.Wireguard{
-		LinkAttrs: netlink.LinkAttrs{
-			Name: wgIfaceName,
-		},
-	}
-	if err := netlink.LinkAdd(wgLink); err != nil {
-		return fmt.Errorf("failed to add wireguard link to host network namespace: %v", err)
-	}
-
-	// 2. Obtain handle to the destination (container) network namespace
+	// 1. Obtain handle to the destination (container) network namespace
 	containerNS, err := ns.GetNS(netNSName)
 	if err != nil {
 		return fmt.Errorf("failed to get container network namespace: %w", err)
 	}
 	defer containerNS.Close()
 
-	// 3. Move the link into the destination network namespace
-	if err := netlink.LinkSetNsFd(wgLink, (int)(containerNS.Fd())); err != nil {
-		return fmt.Errorf("could not move network link %q into network namespace %q: %v", wgLink.Attrs().Name, netNSName, err)
+	// 2. Create the link from the host network namespace, but directly in the container's.
+	// It never exists on the host, so pods starting at the same time can't collide and a
+	// failure leaves nothing behind there. It gets a temporary name because some kernels
+	// refuse a name that is in use on the host, even though the link is not created there.
+	tmpName := "gcni" + rand.Text()[:8] // at most 15 characters
+	if err := netlink.LinkAdd(&netlink.Wireguard{
+		LinkAttrs: netlink.LinkAttrs{
+			Name:      tmpName,
+			Namespace: netlink.NsFd(containerNS.Fd()),
+		},
+	}); err != nil {
+		return fmt.Errorf("failed to add wireguard link to network namespace %q: %w", netNSName, err)
 	}
 
 	// Perform remaining operations in the destination (container) network namespace
 	return containerNS.Do(func(_ ns.NetNS) error {
+		// 3. Give the link its final name
+		link, err := netlink.LinkByName(tmpName)
+		if err != nil {
+			return fmt.Errorf("failed to find wireguard link %q: %w", tmpName, err)
+		}
+		if err := netlink.LinkSetName(link, wgIfaceName); err != nil {
+			return fmt.Errorf("failed to rename wireguard link %q to %q: %w", tmpName, wgIfaceName, err)
+		}
+		wgLink := &netlink.Wireguard{
+			LinkAttrs: netlink.LinkAttrs{
+				Name:  wgIfaceName,
+				Index: link.Attrs().Index,
+			},
+		}
+
 		// 4. Capture the original default route before WireGuard replaces it
 		origDefault, err := defaultRoute()
 		if err != nil {

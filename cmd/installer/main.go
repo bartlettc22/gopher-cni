@@ -63,7 +63,41 @@ func loadConfig() (*config, error) {
 	return c, nil
 }
 
+func newInstaller(cfg *config) *install.Installer {
+	return install.NewInstaller(&install.Config{
+		MountedHostDir:   cfg.MountedHostDir,
+		CNINetDir:        cfg.CNINetDir,
+		CNIBinSourceDir:  cfg.CNIBinSourceDir,
+		CNIBinTargetDir:  cfg.CNIBinTargetDir,
+		UDSSocketAddress: cfg.UDSSocketAddress,
+		LogLevel:         logging.New().Level(),
+		NodeName:         cfg.NodeName,
+		RecoverPods:      cfg.RecoverPods,
+	})
+}
+
+// runReady implements the "ready" subcommand, which runs as the exec readiness probe.
+// The image has no shell, and a port would be opened on the host's network.
+func runReady() {
+	cfg, err := loadConfig()
+	if err == nil {
+		err = newInstaller(cfg).CheckReady()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "not ready:", err)
+		os.Exit(1)
+	}
+}
+
 func main() {
+	if len(os.Args) > 1 {
+		if len(os.Args) == 2 && os.Args[1] == "ready" {
+			runReady()
+			return
+		}
+		logging.Fatal(fmt.Errorf("unknown arguments %q (the only subcommand is: ready)", os.Args[1:]))
+	}
+
 	cfg, err := loadConfig()
 	if err != nil {
 		logging.Fatal(fmt.Errorf("failed to load configuration"), "error", err)
@@ -89,17 +123,7 @@ func main() {
 	})
 
 	g.Go(func() error {
-		installer := install.NewInstaller(&install.Config{
-			MountedHostDir:   cfg.MountedHostDir,
-			CNINetDir:        cfg.CNINetDir,
-			CNIBinSourceDir:  cfg.CNIBinSourceDir,
-			CNIBinTargetDir:  cfg.CNIBinTargetDir,
-			UDSSocketAddress: cfg.UDSSocketAddress,
-			LogLevel:         logging.New().Level(),
-			NodeName:         cfg.NodeName,
-			RecoverPods:      cfg.RecoverPods,
-		})
-		if lErr := installer.Install(ctx); lErr != nil {
+		if lErr := newInstaller(cfg).Install(ctx); lErr != nil {
 			lErr.Print()
 			return lErr.Error()
 		}

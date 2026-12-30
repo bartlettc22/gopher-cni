@@ -2,11 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
+## [0.13.0]
+
+### Added
+- Readiness probe for the installer. An installer pod is now ready only while the plugin's binary, kubeconfig and CNI config entry are in place on its node, so `kubectl get pods` shows which nodes can run gopher-cni pods. `helm install --wait` and rollouts of the DaemonSet now wait for this too. Override it with `installer.readinessProbe`
+- PodDisruptionBudget for the webhook, which allows one replica at a time to be taken down (`webhook.podDisruptionBudget`)
 
 ### Changed
+- The webhook now runs two replicas by default, on different nodes if possible, so that restarting one doesn't block pods from being created. On single-node clusters, set `webhook.replicaCount: 1`; otherwise the PodDisruptionBudget stops the node from being drained
+- The webhook keeps serving for 5 seconds after it is told to stop, so that requests still being routed to it are not refused
+- The installer now runs with the `system-node-critical` priority class, so that it is not evicted or delayed when a node runs short of resources. Some providers (for example, GKE) only allow this outside `kube-system` if the namespace has a ResourceQuota for it. Set `installer.priorityClassName: ""` to keep the previous behaviour
 - The binaries are about half their previous size or less (on amd64, the installer went from 47 MB to 19 MB, and the CNI plugin and webhook from 28 MB to 15 MB each), because they no longer include Kubernetes API groups that gopher-cni doesn't use
 - The `eventID` in the CNI plugin's logs is now a random 26-character string instead of a UUID
+
+### Fixed
+- Host-origin pods that start at the same time on a node no longer fail with `failed to add wireguard link to host network namespace: file exists`. The plugin created the `gcni0` interface on the host before moving it into the pod, so concurrent pods collided. If setup failed in between, `gcni0` was left on the host and every later host-origin pod on that node failed too. The interface is now created directly in the pod. A `gcni0` left on a host by an earlier version is harmless; it goes away on reboot, or with `ip link delete gcni0`
 
 ## [0.12.0]
 

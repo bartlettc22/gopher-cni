@@ -30,6 +30,9 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "gopher-cni.serviceAccountName" . }}
+      {{- with .Values.installer.priorityClassName }}
+      priorityClassName: {{ . }}
+      {{- end }}
       {{- if .Values.installer.hostNetwork }}
       # Run on the host network so the installer pod does not depend on the CNI
       # chain it installs: if gopher-cni is already listed in the chain (for
@@ -63,6 +66,10 @@ spec:
           valueFrom:
             fieldRef:
               fieldPath: spec.nodeName
+        {{- with .Values.installer.readinessProbe }}
+        readinessProbe:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
         resources:
           {{- toYaml .Values.installer.resources | nindent 10 }}
         securityContext:
