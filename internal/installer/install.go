@@ -4,8 +4,10 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
+	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
 	"github.com/bartlettc22/gopher-cni/internal/logging"
 	"github.com/bartlettc22/gopher-cni/internal/utils"
 )
@@ -90,12 +92,33 @@ func (in *Installer) Install(ctx context.Context) *logging.Error {
 		return log.StructuredError("error creating CNI config file", "error", err)
 	}
 
+	in.recoverPods(ctx, time.Now())
+
 	// Wait for context cancellation
 	// Uninstall will be triggered by the defer statement above
 	<-ctx.Done()
 	log.Info("context cancelled, cleaning up")
 
 	return nil
+}
+
+// recoverPods recreates pods that missed the CNI plugin, until ctx is cancelled.
+// If that isn't possible, it logs why and returns; the plugin works without it.
+func (in *Installer) recoverPods(ctx context.Context, installedAt time.Time) {
+	if !in.cfg.RecoverPods {
+		log.Info("recovery of pods started before the CNI plugin was installed is disabled")
+		return
+	}
+	if in.cfg.NodeName == "" {
+		log.Warn("NODE_NAME is not set; pods started before the CNI plugin was installed will not be recovered")
+		return
+	}
+	client, err := kubernetes.NewInClusterClient()
+	if err != nil {
+		log.Error("pods started before the CNI plugin was installed will not be recovered", "error", err)
+		return
+	}
+	newPodRecoverer(client, in.cfg.NodeName, installedAt).run(ctx)
 }
 
 // Uninstall uninstalls the CNI plugin and associated configs from the host node.

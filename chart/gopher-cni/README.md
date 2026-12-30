@@ -87,6 +87,7 @@ The following table lists the configurable parameters of the Gopher CNI chart an
 | `cni.host.udsSocketDir` | Host path for the UDS log socket directory | `/var/run/gopher-cni` |
 | `cni.containerHostPathPrefix` | Container mount prefix for host paths | `/host` |
 | `installer.hostNetwork` | Run the installer DaemonSet on the host network, so it does not depend on the CNI chain it installs | `true` |
+| `installer.recoverPods` | Evict pods that started on a node before the plugin was installed there, so that their controllers recreate them. Allows the chart's service account to evict pods in any namespace | `true` |
 
 ### Webhook
 
@@ -296,6 +297,20 @@ kubectl logs -n gopher-cni -l app.kubernetes.io/name=gopher-cni
 # Test with example pod
 kubectl run test-pod --image=nginx --labels="gopher.cni/enabled=true"
 kubectl describe pod test-pod
+```
+
+### Pods Stuck in Init:CrashLoopBackOff
+
+If the `gopher-cni-validator` container fails with `interface not found`, the pod usually started before the plugin was installed on its node, for example while the node was booting or the installer was being upgraded. The installer evicts these pods within about a minute, so that their controllers recreate them. It does not evict:
+
+- Pods without a controller, such as those created with `kubectl run`. Delete and recreate them yourself.
+- Pods that started after the plugin was installed. They are failing for another reason.
+
+The installer logs a warning for each of these. To check:
+
+```bash
+kubectl logs <pod> -c gopher-cni-validator
+kubectl logs daemonset/gopher-cni -n gopher-cni | grep -i "started"
 ```
 
 ## Upgrading

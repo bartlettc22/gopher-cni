@@ -13,7 +13,7 @@ import (
 
 const (
 	// InitContainerName is the name of the injected validator init container
-	InitContainerName = "gopher-cni-validator"
+	InitContainerName = cni.ValidatorContainerName
 
 	// SidecarContainerName is the name of the injected sidecar container
 	SidecarContainerName = "gopher-cni-sidecar"

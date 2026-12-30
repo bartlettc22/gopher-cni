@@ -133,7 +133,7 @@ func (h *ValidateHandler) validatePodSpec(namespace string, podSpec *corev1.PodS
 	// Validate host network mode
 	if podSpec.HostNetwork {
 		errors = append(errors, ValidationError{
-			Field:   "spec.template.spec.hostNetwork",
+			Field:   "spec.hostNetwork",
 			Message: "hostNetwork mode is not supported with gopher-cni",
 		})
 	}

@@ -42,6 +42,14 @@ installer:
   # node or a rollout leaves the installer unable to start.
   hostNetwork: true
 
+  # Evict pods that started on a node before the plugin was installed there (for
+  # example, while the node was booting or the installer was being upgraded), so that
+  # their controllers recreate them. These pods have no WireGuard interface, stay in
+  # Init:CrashLoopBackOff, and cannot recover otherwise. Only pods labeled
+  # gopher.cni/enabled=true that have failed validation are evicted. When enabled, the
+  # chart's service account may evict pods in any namespace.
+  recoverPods: true
+
   # Pod security context
   podSecurityContext: {}
 

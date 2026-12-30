@@ -5,7 +5,9 @@ import (
 	"fmt"
 
 	v1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -49,6 +51,29 @@ func (k KubeClient) GetServiceClusterIP(ctx context.Context, namespace, name str
 	return svc.Spec.ClusterIP, nil
 }
 
+// ListPodsOnNode returns the pods in all namespaces that are assigned to the node
+// and match the label selector.
+func (k KubeClient) ListPodsOnNode(ctx context.Context, nodeName, labelSelector string) ([]v1.Pod, error) {
+	list, err := k.client.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
+		FieldSelector: fields.OneTermEqualSelector("spec.nodeName", nodeName).String(),
+		LabelSelector: labelSelector,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return list.Items, nil
+}
+
+// EvictPod evicts the pod, unless it has changed since it was read.
+func (k KubeClient) EvictPod(ctx context.Context, pod *v1.Pod) error {
+	return k.client.CoreV1().Pods(pod.Namespace).EvictV1(ctx, &policyv1.Eviction{
+		ObjectMeta: metav1.ObjectMeta{Namespace: pod.Namespace, Name: pod.Name},
+		DeleteOptions: &metav1.DeleteOptions{
+			Preconditions: &metav1.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion},
+		},
+	})
+}
+
 // NewClientFromConfigFile returns a Kubernetes client from the given kubeconfig file
 func NewClientFromConfigFile(kubeConfigFile string) (Client, error) {
 	kubeconfig, err := clientcmd.BuildConfigFromFlags("", kubeConfigFile)
@@ -68,7 +93,7 @@ func NewClientFromConfigFile(kubeConfigFile string) (Client, error) {
 
 // NewInClusterClient returns a Kubernetes client using in-cluster configuration
 // This should be used when running inside a Kubernetes pod
-func NewInClusterClient() (Client, error) {
+func NewInClusterClient() (*KubeClient, error) {
 	config, err := rest.InClusterConfig()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get in-cluster config: %w", err)

@@ -1,9 +1,11 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
+	"syscall"
 
 	"github.com/containernetworking/plugins/pkg/ns"
 	"github.com/vishvananda/netlink"
@@ -210,14 +212,27 @@ func replaceDefaultRoute(wgLink *netlink.Wireguard) error {
 
 // addProtectedRoutes installs explicit routes for WireGuard addresses and DNS servers
 // via the WireGuard interface, ensuring they are not captured by any split-tunnel routes.
+// A route that already exists on the WireGuard interface is kept: the kernel adds one
+// for the subnet of each interface address with a prefix shorter than /32.
 func addProtectedRoutes(wgLink *netlink.Wireguard, nets []*net.IPNet) error {
 	for _, n := range nets {
-		if err := netlink.RouteAdd(&netlink.Route{
+		err := netlink.RouteAdd(&netlink.Route{
 			LinkIndex: wgLink.Attrs().Index,
 			Dst:       n,
 			Scope:     netlink.SCOPE_LINK,
-		}); err != nil {
-			return fmt.Errorf("failed to add protected route for %s: %v", n, err)
+		})
+		if errors.Is(err, syscall.EEXIST) {
+			existing, listErr := netlink.RouteListFiltered(netlink.FAMILY_V4,
+				&netlink.Route{LinkIndex: wgLink.Attrs().Index, Dst: n}, netlink.RT_FILTER_OIF|netlink.RT_FILTER_DST)
+			if listErr != nil {
+				return fmt.Errorf("failed to list routes for %s: %w", n, listErr)
+			}
+			if len(existing) > 0 {
+				continue
+			}
+		}
+		if err != nil {
+			return fmt.Errorf("failed to add protected route for %s: %w", n, err)
 		}
 	}
 	return nil

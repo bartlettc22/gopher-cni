@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -154,6 +156,12 @@ func TestValidateHandler_HostNetworkValidation(t *testing.T) {
 
 			if !tt.expectedAllow && (response.Result == nil || response.Result.Message == "") {
 				t.Errorf("expected error message about hostNetwork")
+			}
+
+			if !tt.expectedAllow {
+				require.NotNil(t, response.Result.Details)
+				require.Len(t, response.Result.Details.Causes, 1)
+				assert.Equal(t, "spec.hostNetwork", response.Result.Details.Causes[0].Field)
 			}
 		})
 	}
