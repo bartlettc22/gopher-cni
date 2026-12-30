@@ -17,10 +17,10 @@ import (
 // Split DNS: if split-tunnel-dns-zones is also set, a CoreDNS sidecar is injected instead.
 // CoreDNS forwards listed zones to the cluster DNS server (kube-dns) and everything else to
 // the tunnel resolver. Pod nameservers are set to 127.0.0.1 (the sidecar).
-func (h *MutateHandler) createDNSPatches(pod *corev1.Pod) ([]PatchOperation, error) {
+func (h *MutateHandler) createDNSPatches(ctx context.Context, pod *corev1.Pod) ([]PatchOperation, error) {
 	secretName := pod.Annotations[cni.AnnotationWGConfSecret]
 
-	tunnelDNSServers, err := h.getTunnelDNSServers(pod.Namespace, secretName)
+	tunnelDNSServers, err := h.getTunnelDNSServers(ctx, pod.Namespace, secretName)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read DNS from WireGuard secret %s: %w", secretName, err)
 	}
@@ -28,7 +28,7 @@ func (h *MutateHandler) createDNSPatches(pod *corev1.Pod) ([]PatchOperation, err
 	splitZonesRaw := pod.Annotations[cni.AnnotationSplitTunnelDNSZones]
 
 	if splitZonesRaw != "" {
-		return h.createSplitDNSPatches(pod, splitZonesRaw, tunnelDNSServers)
+		return h.createSplitDNSPatches(ctx, pod, splitZonesRaw, tunnelDNSServers)
 	}
 
 	// Standard tunnel DNS: point pod nameservers directly at the tunnel resolver.
@@ -44,8 +44,8 @@ func (h *MutateHandler) createDNSPatches(pod *corev1.Pod) ([]PatchOperation, err
 
 // createSplitDNSPatches injects a CoreDNS sidecar that routes listed zones to the cluster DNS
 // server and all other queries to the WireGuard tunnel DNS resolver.
-func (h *MutateHandler) createSplitDNSPatches(pod *corev1.Pod, splitZonesRaw string, tunnelDNSServers []string) ([]PatchOperation, error) {
-	clusterDNSIP, err := h.Config.KubeClient.GetServiceClusterIP(context.TODO(), "kube-system", "kube-dns")
+func (h *MutateHandler) createSplitDNSPatches(ctx context.Context, pod *corev1.Pod, splitZonesRaw string, tunnelDNSServers []string) ([]PatchOperation, error) {
+	clusterDNSIP, err := h.Config.KubeClient.GetServiceClusterIP(ctx, "kube-system", "kube-dns")
 	if err != nil {
 		return nil, fmt.Errorf("failed to get cluster DNS IP from kube-dns service: %w", err)
 	}
@@ -89,8 +89,8 @@ func (h *MutateHandler) createSplitDNSPatches(pod *corev1.Pod, splitZonesRaw str
 }
 
 // getTunnelDNSServers reads the WireGuard config from a secret and returns the IPv4 DNS servers.
-func (h *MutateHandler) getTunnelDNSServers(namespace, secretName string) ([]string, error) {
-	wgConfig, err := h.Config.fetchWGConfig(context.TODO(), namespace, secretName)
+func (h *MutateHandler) getTunnelDNSServers(ctx context.Context, namespace, secretName string) ([]string, error) {
+	wgConfig, err := h.Config.fetchWGConfig(ctx, namespace, secretName)
 	if err != nil {
 		return nil, err
 	}

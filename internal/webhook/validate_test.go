@@ -62,7 +62,7 @@ func TestValidateHandler_ContainerConflicts(t *testing.T) {
 			config := DefaultWebhookConfig()
 			handler := NewValidateHandler(config)
 			ar := createAdmissionReview(tt.pod)
-			response := handler.validate(ar)
+			response := handler.validate(t.Context(), ar)
 
 			if response.Allowed != tt.expectedAllow {
 				t.Errorf("expected Allowed=%v, got %v", tt.expectedAllow, response.Allowed)
@@ -145,7 +145,7 @@ func TestValidateHandler_HostNetworkValidation(t *testing.T) {
 			config := DefaultWebhookConfig()
 			handler := NewValidateHandler(config)
 			ar := createAdmissionReview(pod)
-			response := handler.validate(ar)
+			response := handler.validate(t.Context(), ar)
 
 			if response.Allowed != tt.expectedAllow {
 				t.Errorf("expected Allowed=%v, got %v. Description: %s", tt.expectedAllow, response.Allowed, tt.description)
@@ -310,7 +310,7 @@ func TestValidateHandler_LabelValidation(t *testing.T) {
 			config := DefaultWebhookConfig()
 			handler := NewValidateHandler(config)
 			ar := createAdmissionReview(pod)
-			response := handler.validate(ar)
+			response := handler.validate(t.Context(), ar)
 
 			if response.Allowed != tt.expectedAllow {
 				t.Errorf("expected Allowed=%v, got %v", tt.expectedAllow, response.Allowed)
@@ -455,7 +455,7 @@ func TestValidateHandler_AnnotationValidation(t *testing.T) {
 			config := DefaultWebhookConfig()
 			handler := NewValidateHandler(config)
 			ar := createAdmissionReview(pod)
-			response := handler.validate(ar)
+			response := handler.validate(t.Context(), ar)
 
 			if response.Allowed != tt.expectedAllow {
 				t.Errorf("expected Allowed=%v, got %v", tt.expectedAllow, response.Allowed)
@@ -601,7 +601,7 @@ func TestValidateSplitTunnelOverlap(t *testing.T) {
 				annotations[cni.AnnotationSplitTunnelOverlap] = tt.overlapAnnot
 			}
 
-			errs := handler.validateSplitTunnelOverlap("default", tt.splitCIDRs, "wg-secret", annotations)
+			errs := handler.validateSplitTunnelOverlap(t.Context(), "default", tt.splitCIDRs, "wg-secret", annotations)
 
 			if tt.expectErrors && len(errs) == 0 {
 				t.Errorf("expected validation errors, got none")
@@ -615,7 +615,7 @@ func TestValidateSplitTunnelOverlap(t *testing.T) {
 				annotationsWithAllow := map[string]string{
 					cni.AnnotationSplitTunnelOverlap: "allow",
 				}
-				errsWithAllow := handler.validateSplitTunnelOverlap("default", tt.splitCIDRs, "wg-secret", annotationsWithAllow)
+				errsWithAllow := handler.validateSplitTunnelOverlap(t.Context(), "default", tt.splitCIDRs, "wg-secret", annotationsWithAllow)
 				if len(errsWithAllow) == 0 {
 					t.Errorf("expected rejection even with overlap=allow for same/more-specific overlap")
 				}

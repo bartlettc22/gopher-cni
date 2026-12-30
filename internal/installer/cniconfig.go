@@ -1,7 +1,10 @@
 package install
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,19 +17,31 @@ import (
 	"github.com/containernetworking/cni/libcni"
 )
 
-func createCNIConfigFile(cfg *Config, kubeconfigFilepath string) (string, error) {
+const (
+	// cniConfigPollInterval is how often to check whether the main CNI config file exists
+	cniConfigPollInterval = time.Second
+
+	// cniConfigLogInterval is how often to log that it still doesn't
+	cniConfigLogInterval = 30 * time.Second
+)
+
+// errNoCNIConfig means that there is no CNI config file that the plugin can be added to
+// yet. The primary CNI may still write one.
+var errNoCNIConfig = errors.New("no usable CNI config list")
+
+func createCNIConfigFile(ctx context.Context, cfg *Config, kubeconfigFilepath string) (string, error) {
 	hostKubeconfigFilePath := strings.TrimPrefix(kubeconfigFilepath, cfg.MountedHostDir)
 	pluginConfigMap, err := getPluginConfigMap(cfg, hostKubeconfigFilePath)
 	if err != nil {
 		return "", err
 	}
 
-	return installCNIConfig(pluginConfigMap, filepath.Join(cfg.MountedHostDir, cfg.CNINetDir))
+	return installCNIConfig(ctx, pluginConfigMap, filepath.Join(cfg.MountedHostDir, cfg.CNINetDir))
 }
 
-func installCNIConfig(pluginConfigMap map[string]any, CNINetDir string) (string, error) {
+func installCNIConfig(ctx context.Context, pluginConfigMap map[string]any, CNINetDir string) (string, error) {
 
-	cniConfigFilepath, existingCNIConfig, err := getCNIConfig(CNINetDir)
+	cniConfigFilepath, existingCNIConfig, err := getCNIConfig(ctx, CNINetDir)
 	if err != nil {
 		return "", err
 	}
@@ -65,33 +80,34 @@ func uninstallCNIConfig(cniConfigFilepath string) error {
 	return writeCNIConfigMap(cniConfigFilepath, newCNIConfigMap)
 }
 
-// Waits indefinitely for a main CNI config file to exist before returning
-// Or until cancelled by parent context
+// getCNIConfig returns the path and contents of the main CNI config file. If there isn't
+// one yet, it waits for it until ctx is cancelled.
 // TODO: create a proper file watcher for this
-func getCNIConfig(CNINetDir string) (string, map[string]any, error) {
+func getCNIConfig(ctx context.Context, CNINetDir string) (string, map[string]any, error) {
+	ticker := time.NewTicker(cniConfigPollInterval)
+	defer ticker.Stop()
 
-	var (
-		filename string
-		err      error
-	)
-	i := 0
+	var filename, lastReason string
+	var lastLog time.Time
 	for {
+		var err error
 		filename, err = getDefaultCNINetwork(CNINetDir)
-		if err != nil {
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, errNoCNIConfig) {
 			return "", nil, err
 		}
 
-		if filename != "" {
-			break
-		} else {
-			// Only log every 30 iterations
-			if i%30 == 0 {
-				log.Warn("cannot find existing CNI network config, waiting for config file to be written", "cniNetDir", CNINetDir)
-			}
-			time.Sleep(1 * time.Second)
+		if err.Error() != lastReason || time.Since(lastLog) >= cniConfigLogInterval {
+			log.Warn("waiting for a CNI config file to add the plugin to", "reason", err)
+			lastReason, lastLog = err.Error(), time.Now()
 		}
-
-		i++
+		select {
+		case <-ctx.Done():
+			return "", nil, ctx.Err()
+		case <-ticker.C:
+		}
 	}
 
 	log.Info("CNI config file located", "path", filename)
@@ -114,8 +130,9 @@ func getCNIConfig(CNINetDir string) (string, map[string]any, error) {
 	return filename, configMap, nil
 }
 
-// getDefaultCNINetwork returns the full file path of the first CNI config file found in the given directory
-// In the case that no valid config files are found, and empty string is returned with no error
+// getDefaultCNINetwork returns the path of the CNI config file that the container runtime
+// uses, which is the first in the given directory. It returns errNoCNIConfig if there are
+// no config files, or if the first one is not a config list.
 func getDefaultCNINetwork(confDir string) (string, error) {
 
 	files, err := libcni.ConfFiles(confDir, []string{".conf", ".conflist", ".json"})
@@ -124,7 +141,7 @@ func getDefaultCNINetwork(confDir string) (string, error) {
 	case err != nil:
 		return "", err
 	case len(files) == 0:
-		return "", nil
+		return "", fmt.Errorf("%w: there are none in %s", errNoCNIConfig, confDir)
 	}
 
 	// CRI should choose the first config file in the sorted list
@@ -145,8 +162,7 @@ func getDefaultCNINetwork(confDir string) (string, error) {
 		return defaultConfFile, nil
 	}
 
-	log.Warn("default CNI config file is not a .conflist file, only .conflist files are supported", "file", defaultConfFile)
-	return "", nil
+	return "", fmt.Errorf("%w: the first one, %s, is not a .conflist file", errNoCNIConfig, defaultConfFile)
 }
 
 // insertCNIPluginConfig inserts the CNI plugin config into the existing CNI config
@@ -195,7 +211,13 @@ func writeCNIConfigMap(cniConfigFilepath string, cfg map[string]any) error {
 	cniConfig = append(cniConfig, "\n"...)
 
 	log.Debug("new CNI config", "config", string(cniConfig))
-	if err = os.WriteFile(cniConfigFilepath, cniConfig, os.FileMode(0o644)); err != nil {
+
+	// Keep the permissions of the existing file, which may be stricter than the default
+	perm := os.FileMode(0o644)
+	if info, err := os.Stat(cniConfigFilepath); err == nil {
+		perm = info.Mode().Perm()
+	}
+	if err = writeFileAtomic(cniConfigFilepath, bytes.NewReader(cniConfig), perm); err != nil {
 		return fmt.Errorf("failed to write CNI config file %v: %w", cniConfigFilepath, err)
 	}
 

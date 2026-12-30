@@ -43,6 +43,8 @@ func (s *IntegrationSuite) TestHostOriginFull() {
 		"curl nginx via host-origin WireGuard tunnel: pod → host netns → wg-server → nginx",
 	)
 	fmt.Println("host-origin VPN connectivity confirmed")
+
+	s.assertOnlyRepliesBypassTunnel(ctx, hostOriginFullNamespace, wgPodName)
 }
 
 // TestHostOriginPolicyNoEffect verifies that a deny-all-egress NetworkPolicy has

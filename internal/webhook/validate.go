@@ -33,17 +33,21 @@ func NewValidateHandler(config *WebhookConfig) *ValidateHandler {
 
 // ServeHTTP implements the http.Handler interface
 func (h *ValidateHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	serveAdmission(w, r, validateLogger, h.validate)
+	serveAdmission(w, r, validateLogger, func(ctx context.Context, ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
+		response := h.validate(ctx, ar)
+		h.Config.Metrics.Observe("validate", response)
+		return response
+	})
 }
 
 // validate processes the admission review and returns a response
-func (h *ValidateHandler) validate(ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
+func (h *ValidateHandler) validate(ctx context.Context, ar *admissionv1.AdmissionReview) *admissionv1.AdmissionResponse {
 	pod, early := preparePod(ar.Request)
 	if early != nil {
 		return early
 	}
 
-	validationErrors := h.validatePodSpec(pod.Namespace, &pod.Spec, pod.Annotations)
+	validationErrors := h.validatePodSpec(ctx, pod.Namespace, &pod.Spec, pod.Annotations)
 	if len(validationErrors) == 0 {
 		return &admissionv1.AdmissionResponse{Allowed: true}
 	}
@@ -73,7 +77,7 @@ func (h *ValidateHandler) validate(ar *admissionv1.AdmissionReview) *admissionv1
 }
 
 // validatePodSpec validates the pod specification
-func (h *ValidateHandler) validatePodSpec(namespace string, podSpec *corev1.PodSpec, annotations map[string]string) []ValidationError {
+func (h *ValidateHandler) validatePodSpec(ctx context.Context, namespace string, podSpec *corev1.PodSpec, annotations map[string]string) []ValidationError {
 	var errors []ValidationError
 
 	validateLogger.Debug("validating pod spec")
@@ -125,7 +129,7 @@ func (h *ValidateHandler) validatePodSpec(namespace string, podSpec *corev1.PodS
 	// Validate split-tunnel CIDR overlap against WireGuard addresses and DNS servers
 	if splitCIDRs, ok := annotations[cni.AnnotationSplitTunnelCIDRs]; ok && splitCIDRs != "" {
 		if secretName := annotations[cni.AnnotationWGConfSecret]; secretName != "" && h.Config.KubeClient != nil {
-			overlapErrors := h.validateSplitTunnelOverlap(namespace, splitCIDRs, secretName, annotations)
+			overlapErrors := h.validateSplitTunnelOverlap(ctx, namespace, splitCIDRs, secretName, annotations)
 			errors = append(errors, overlapErrors...)
 		}
 	}
@@ -145,7 +149,7 @@ func (h *ValidateHandler) validatePodSpec(namespace string, podSpec *corev1.PodS
 // Two-tier rules:
 //   - Same or more specific than a protected net → always reject (explicit route would lose)
 //   - Less specific but overlapping → reject unless split-tunnel-overlap=allow
-func (h *ValidateHandler) validateSplitTunnelOverlap(namespace, splitCIDRsRaw, secretName string, annotations map[string]string) []ValidationError {
+func (h *ValidateHandler) validateSplitTunnelOverlap(ctx context.Context, namespace, splitCIDRsRaw, secretName string, annotations map[string]string) []ValidationError {
 	var errors []ValidationError
 
 	// Parse split-tunnel CIDRs from annotation, using the same parser as the CNI
@@ -167,7 +171,7 @@ func (h *ValidateHandler) validateSplitTunnelOverlap(namespace, splitCIDRsRaw, s
 		return errors
 	}
 
-	wgConfig, err := h.Config.fetchWGConfig(context.TODO(), namespace, secretName)
+	wgConfig, err := h.Config.fetchWGConfig(ctx, namespace, secretName)
 	if err != nil {
 		// Secret may not exist yet at admission time; skip overlap check
 		validateLogger.Debug("could not fetch or parse wgconf secret for overlap validation", "error", err)

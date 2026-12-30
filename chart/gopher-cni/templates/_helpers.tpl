@@ -57,6 +57,14 @@ app.kubernetes.io/component: installer
 {{- end }}
 
 {{/*
+Metrics exporter DaemonSet selector labels
+*/}}
+{{- define "gopher-cni.metricsExporterSelectorLabels" -}}
+{{ include "gopher-cni.selectorLabels" . }}
+app.kubernetes.io/component: metrics-exporter
+{{- end }}
+
+{{/*
 Webhook Deployment selector labels
 */}}
 {{- define "gopher-cni.webhookSelectorLabels" -}}

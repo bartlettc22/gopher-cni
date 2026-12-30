@@ -247,7 +247,7 @@ func TestMutateHandler_InitContainerInjection(t *testing.T) {
 			config := defaultTestConfig()
 			handler := NewMutateHandler(config)
 			ar := createAdmissionReview(tt.pod)
-			response := handler.mutate(ar)
+			response := handler.mutate(t.Context(), ar)
 
 			if !response.Allowed {
 				t.Errorf("expected mutation to be allowed, got denied with message: %v", response.Result)
@@ -323,7 +323,7 @@ func TestMutateHandler_PatchOperations(t *testing.T) {
 		}
 
 		ar := createAdmissionReview(pod)
-		response := handler.mutate(ar)
+		response := handler.mutate(t.Context(), ar)
 
 		if !response.Allowed {
 			t.Fatalf("expected mutation to be allowed")
@@ -409,7 +409,7 @@ func TestMutateHandler_PatchOperations(t *testing.T) {
 		}
 
 		ar := createAdmissionReview(pod)
-		response := handler.mutate(ar)
+		response := handler.mutate(t.Context(), ar)
 
 		if !response.Allowed {
 			t.Fatalf("expected mutation to be allowed")
@@ -576,7 +576,7 @@ func TestMutateHandler_InitContainerConfiguration(t *testing.T) {
 	}
 
 	ar := createAdmissionReview(pod)
-	response := handler.mutate(ar)
+	response := handler.mutate(t.Context(), ar)
 
 	if !response.Allowed {
 		t.Fatalf("expected mutation to be allowed")
@@ -658,7 +658,7 @@ func TestMutateHandler_UpdateIsNotMutated(t *testing.T) {
 	ar := createAdmissionReview(pod)
 	ar.Request.Operation = admissionv1.Update
 
-	response := handler.mutate(ar)
+	response := handler.mutate(t.Context(), ar)
 
 	if !response.Allowed {
 		t.Fatalf("expected update to be allowed, got denied: %v", response.Result)

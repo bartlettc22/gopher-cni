@@ -18,6 +18,7 @@ import (
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
 	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
+	"github.com/bartlettc22/gopher-cni/internal/udslog"
 	"github.com/containernetworking/cni/pkg/skel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -41,14 +42,29 @@ func startLogServer(t *testing.T, handler http.HandlerFunc) string {
 
 // logBuffer is a log server that stores the lines it receives.
 type logBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
+	mu         sync.Mutex
+	buf        bytes.Buffer
+	operations bytes.Buffer
 }
 
 func (b *logBuffer) ServeHTTP(_ http.ResponseWriter, req *http.Request) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	_, _ = io.Copy(&b.buf, req.Body)
+	switch req.URL.Path {
+	case udslog.UDSLogPath:
+		_, _ = io.Copy(&b.buf, req.Body)
+	case udslog.UDSOperationPath:
+		_, _ = io.Copy(&b.operations, req.Body)
+	}
+}
+
+func (b *logBuffer) operation(t *testing.T) udslog.Operation {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var op udslog.Operation
+	require.NoError(t, json.Unmarshal(b.operations.Bytes(), &op), "must report exactly one operation")
+	return op
 }
 
 func (b *logBuffer) lines(t *testing.T) []map[string]any {
@@ -116,24 +132,30 @@ func TestOperationsLogOutcome(t *testing.T) {
 		wantLevel  string
 		wantMsg    string
 		wantFields map[string]any
+		wantReport udslog.Operation
 	}{
 		{
 			name: "ADD configures the pod", operation: Add, labels: enabled,
 			wantLevel: "INFO", wantMsg: "CNI ADD succeeded",
 			wantFields: map[string]any{"outcome": "configured", "mode": "pod-origin"},
+			wantReport: udslog.Operation{Command: "ADD", Outcome: "configured"},
 		},
 		{
 			name: "ADD skips the pod", operation: Add,
 			wantLevel: "INFO", wantMsg: "CNI ADD succeeded",
 			wantFields: map[string]any{"outcome": "skipped"},
+			wantReport: udslog.Operation{Command: "ADD", Outcome: "skipped"},
 		},
 		{
 			name: "ADD fails", operation: Add, labels: enabled, setupErr: fmt.Errorf("no such device"),
 			wantLevel: "ERROR", wantMsg: "CNI ADD failed",
 			wantFields: map[string]any{"error": "failed to setup network (pod-origin): no such device"},
+			wantReport: udslog.Operation{Command: "ADD", Outcome: "failed"},
 		},
-		{name: "DEL", operation: Del, wantLevel: "INFO", wantMsg: "CNI DEL succeeded"},
-		{name: "CHECK", operation: Check, wantLevel: "INFO", wantMsg: "CNI CHECK succeeded"},
+		{name: "DEL", operation: Del, wantLevel: "INFO", wantMsg: "CNI DEL succeeded",
+			wantReport: udslog.Operation{Command: "DEL", Outcome: "succeeded"}},
+		{name: "CHECK", operation: Check, wantLevel: "INFO", wantMsg: "CNI CHECK succeeded",
+			wantReport: udslog.Operation{Command: "CHECK", Outcome: "succeeded"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -165,6 +187,11 @@ func TestOperationsLogOutcome(t *testing.T) {
 				assert.Equal(t, v, lines[0][k], k)
 			}
 			assert.Empty(t, fallback.String())
+
+			report := server.operation(t)
+			assert.Positive(t, report.DurationSeconds)
+			report.DurationSeconds = 0
+			assert.Equal(t, tt.wantReport, report)
 		})
 	}
 }
@@ -175,6 +202,7 @@ func TestStatusLogsSuccessAtDebug(t *testing.T) {
 		server := &logBuffer{}
 		require.NoError(t, Status(operationArgs(startLogServer(t, server.ServeHTTP), level)))
 		assert.Len(t, server.lines(t), want, level)
+		assert.Equal(t, "succeeded", server.operation(t).Outcome, "must be reported at every log level")
 	}
 }
 
@@ -193,6 +221,7 @@ func TestConfigErrorsAreLogged(t *testing.T) {
 		assert.Equal(t, "CNI ADD failed", lines[0]["msg"])
 		assert.Equal(t, err.Error(), lines[0]["error"])
 		assert.Equal(t, "my-pod", lines[0]["pod"])
+		assert.Equal(t, "failed", server.operation(t).Outcome)
 	})
 
 	t.Run("to stderr if the config has no usable socket", func(t *testing.T) {
@@ -251,6 +280,7 @@ func TestStalledLogServer(t *testing.T) {
 	}
 	assert.Less(t, time.Since(start), logCloseTimeout, "writing must not wait for the server")
 
+	w.Report(udslog.Operation{Command: "ADD"})
 	require.NoError(t, w.Close())
 	assert.Less(t, time.Since(start), 2*logCloseTimeout)
 	assert.Equal(t, want.String(), fallback.String())

@@ -31,12 +31,21 @@ func (in *Installer) CheckReady() error {
 	if err != nil {
 		return err
 	}
-	if confFile == "" {
-		return fmt.Errorf("no usable CNI config list in %s", confDir)
+	found, err := cniConfigHasPlugin(confFile)
+	if err != nil {
+		return err
 	}
+	if !found {
+		return fmt.Errorf("CNI config list %s does not include %s", confFile, version.CNI_PLUGIN_TYPE)
+	}
+	return nil
+}
+
+// cniConfigHasPlugin reports whether the plugin is listed in the given CNI config list.
+func cniConfigHasPlugin(confFile string) (bool, error) {
 	data, err := os.ReadFile(confFile)
 	if err != nil {
-		return fmt.Errorf("error reading CNI config list: %w", err)
+		return false, fmt.Errorf("error reading CNI config list: %w", err)
 	}
 	var conf struct {
 		Plugins []struct {
@@ -44,12 +53,12 @@ func (in *Installer) CheckReady() error {
 		} `json:"plugins"`
 	}
 	if err := json.Unmarshal(data, &conf); err != nil {
-		return fmt.Errorf("error parsing CNI config list %s: %w", confFile, err)
+		return false, fmt.Errorf("error parsing CNI config list %s: %w", confFile, err)
 	}
 	for _, plugin := range conf.Plugins {
 		if plugin.Type == version.CNI_PLUGIN_TYPE {
-			return nil
+			return true, nil
 		}
 	}
-	return fmt.Errorf("CNI config list %s does not include %s", confFile, version.CNI_PLUGIN_TYPE)
+	return false, nil
 }

@@ -2,8 +2,9 @@ apiVersion: v2
 name: gopher-cni
 description: Kubernetes CNI plugin for WireGuard VPN tunneling
 type: application
-version: 0.13.0
-appVersion: "0.13.0"
+version: 0.14.0
+# Also the default image tag, so it has the "v" that release tags have
+appVersion: "v0.14.0"
 keywords:
   - cni
   - wireguard

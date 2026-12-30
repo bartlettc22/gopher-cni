@@ -38,7 +38,6 @@ var logFallback io.Writer = os.Stderr
 // the fallback writer.
 type UDSLogWriter struct {
 	client   *http.Client
-	endpoint string
 	fallback io.Writer
 
 	ctx    context.Context
@@ -48,6 +47,7 @@ type UDSLogWriter struct {
 
 	mu      sync.Mutex
 	pending []byte
+	report  *udslog.Operation
 	closed  bool
 }
 
@@ -65,8 +65,6 @@ func NewUDSLogWriter(socketPath string, fallback io.Writer) *UDSLogWriter {
 			},
 			Timeout: logSendTimeout,
 		},
-		// The scheme and host don't matter for UDS
-		endpoint: "http://unix" + udslog.UDSLogPath,
 		fallback: fallback,
 		ctx:      ctx,
 		cancel:   cancel,
@@ -87,6 +85,14 @@ func (w *UDSLogWriter) Write(p []byte) (int, error) {
 	w.pending = append(w.pending, p...)
 	w.signal()
 	return len(p), nil
+}
+
+// Report queues the result of the operation, to be sent once all lines have been. It is
+// only used for metrics, so it is dropped if it can't be sent.
+func (w *UDSLogWriter) Report(op udslog.Operation) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.report = &op
 }
 
 // Close waits for queued lines to be sent. Lines that have not been sent within
@@ -117,31 +123,37 @@ func (w *UDSLogWriter) run() {
 	defer close(w.done)
 	for range w.wake {
 		w.mu.Lock()
-		batch, closed := w.pending, w.closed
+		batch, report, closed := w.pending, w.report, w.closed
 		w.pending = nil
 		w.mu.Unlock()
 
 		if len(batch) > 0 {
-			if err := w.send(batch); err != nil {
+			if err := w.send(udslog.UDSLogPath, "application/x-ndjson", batch); err != nil {
 				_, _ = w.fallback.Write(batch)
 			}
 		}
 		// Nothing can be queued after closing, so this was the last batch
 		if closed {
+			if report != nil {
+				if body, err := json.Marshal(report); err == nil {
+					_ = w.send(udslog.UDSOperationPath, "application/json", body)
+				}
+			}
 			return
 		}
 	}
 }
 
-func (w *UDSLogWriter) send(batch []byte) error {
-	req, err := http.NewRequestWithContext(w.ctx, http.MethodPost, w.endpoint, bytes.NewReader(batch))
+func (w *UDSLogWriter) send(path, contentType string, body []byte) error {
+	// The scheme and host don't matter for UDS
+	req, err := http.NewRequestWithContext(w.ctx, http.MethodPost, "http://unix"+path, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/x-ndjson")
+	req.Header.Set("Content-Type", contentType)
 	resp, err := w.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("failed to send logs to UDS: %w", err)
+		return fmt.Errorf("failed to send to UDS: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -157,16 +169,16 @@ type logConfig struct {
 	UDSAddress string `json:"log_uds_address"`
 }
 
-// newLogger returns a logger for a CNI operation, and a function that must be called for
-// all of its logs to be sent. If the config can't be parsed, it logs to the default socket.
-func newLogger(args *skel.CmdArgs, command string) (*slog.Logger, func()) {
+// newLogger returns a logger for a CNI operation, and a function that must be called with
+// the operation's result for all of its logs to be sent. If the config can't be parsed, it logs to the default socket.
+func newLogger(args *skel.CmdArgs, command string) (*slog.Logger, func(udslog.Operation)) {
 	var conf logConfig
 	if err := json.Unmarshal(args.StdinData, &conf); err != nil {
 		conf = logConfig{UDSAddress: udslog.DefaultSocketAddress}
 	}
 	if conf.UDSAddress == "" {
 		// Send nowhere if UDS logging is disabled
-		return slog.New(slog.DiscardHandler), func() {}
+		return slog.New(slog.DiscardHandler), func(udslog.Operation) {}
 	}
 
 	level := slog.LevelInfo
@@ -198,5 +210,8 @@ func newLogger(args *skel.CmdArgs, command string) (*slog.Logger, func()) {
 		log = log.With("namespace", string(k8sArgs.K8S_POD_NAMESPACE), "pod", string(k8sArgs.K8S_POD_NAME))
 	}
 
-	return log, func() { _ = writer.Close() }
+	return log, func(op udslog.Operation) {
+		writer.Report(op)
+		_ = writer.Close()
+	}
 }

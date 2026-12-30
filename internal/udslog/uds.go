@@ -21,27 +21,58 @@ import (
 const (
 	UDSLogPath = "/log"
 
+	// UDSOperationPath receives an Operation as JSON
+	UDSOperationPath = "/operation"
+
 	// DefaultSocketAddress is the default path of the log server's socket on the host
 	DefaultSocketAddress = "/var/run/gopher-cni/log.sock"
 )
 
+// Outcomes of the CNI plugin's operations
+const (
+	OutcomeConfigured = "configured" // ADD set up a tunnel
+	OutcomeSkipped    = "skipped"    // ADD had nothing to do, because the pod doesn't use gopher-cni
+	OutcomeSucceeded  = "succeeded"  // any other command succeeded
+	OutcomeFailed     = "failed"
+)
+
+// Operation is the CNI plugin's report of a finished operation, for metrics. It is sent
+// separately from the logs, so that it doesn't depend on the log level.
+type Operation struct {
+	Command         string  `json:"command"`
+	Outcome         string  `json:"outcome"`
+	DurationSeconds float64 `json:"duration_seconds"`
+}
+
 type UDSLogger struct {
+	// OnOperation, if set, is called for each operation that the CNI plugin reports. It
+	// must be set before the server is started, and can be called concurrently.
+	OnOperation func(Operation)
+
+	mux                 *http.ServeMux
 	loggingServer       *http.Server
 	serverLogger        *logging.Logger
 	pluginLoggerHandler *slog.JSONHandler
 }
 
 func NewUDSLogger() *UDSLogger {
+	mux := http.NewServeMux()
 	l := &UDSLogger{
+		mux:                 mux,
 		serverLogger:        logging.New("component", "uds-server"),
 		pluginLoggerHandler: slog.NewJSONHandler(os.Stdout, nil),
 	}
-	mux := http.NewServeMux()
 	mux.HandleFunc(UDSLogPath, l.handleLog)
+	mux.HandleFunc(UDSOperationPath, l.handleOperation)
 	l.loggingServer = &http.Server{
 		Handler: mux,
 	}
 	return l
+}
+
+// Handle serves handler on the socket too. It must be called before the server is started.
+func (l *UDSLogger) Handle(pattern string, handler http.Handler) {
+	l.mux.Handle(pattern, handler)
 }
 
 // StartUDSLogServer starts up a UDS server which receives log reported from CNI network plugin.
@@ -113,6 +144,18 @@ func (l *UDSLogger) handleLog(w http.ResponseWriter, req *http.Request) {
 	}
 	for _, data := range lines {
 		l.processLog(data)
+	}
+}
+
+func (l *UDSLogger) handleOperation(w http.ResponseWriter, req *http.Request) {
+	var op Operation
+	if err := json.NewDecoder(req.Body).Decode(&op); err != nil {
+		l.serverLogger.Error("failed to read operation from CNI plugin", "error", err)
+		http.Error(w, "invalid operation", http.StatusBadRequest)
+		return
+	}
+	if l.OnOperation != nil {
+		l.OnOperation(op)
 	}
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
 	"github.com/bartlettc22/gopher-cni/internal/logging"
+	"github.com/bartlettc22/gopher-cni/internal/metrics"
 	"github.com/bartlettc22/gopher-cni/internal/utils"
 	"github.com/bartlettc22/gopher-cni/internal/version"
 	"github.com/bartlettc22/gopher-cni/internal/webhook"
@@ -27,6 +28,7 @@ type config struct {
 	WebhookTLSKeyPath   string
 	LogLevel            string
 	LogFormat           string
+	MetricsPort         int
 }
 
 func loadConfig() (*config, error) {
@@ -38,10 +40,14 @@ func loadConfig() (*config, error) {
 		WebhookTLSKeyPath:   utils.GetEnv("WEBHOOK_TLS_KEY_PATH", "/etc/webhook/certs/tls.key"),
 		LogLevel:            utils.GetEnv("LOG_LEVEL", "info"),
 		LogFormat:           utils.GetEnv("LOG_FORMAT", "text"),
+		MetricsPort:         utils.GetEnv("METRICS_PORT", 0), // 0 disables metrics
 	}
 
 	if c.WebhookPort <= 0 || c.WebhookPort > 65535 {
 		return nil, fmt.Errorf("WEBHOOK_PORT must be between 1 and 65535")
+	}
+	if c.MetricsPort < 0 || c.MetricsPort > 65535 {
+		return nil, fmt.Errorf("METRICS_PORT must be between 0 and 65535")
 	}
 	if c.WebhookTLSCertPath == "" {
 		return nil, fmt.Errorf("WEBHOOK_TLS_CERT_PATH is required")
@@ -74,6 +80,19 @@ func main() {
 	defer stop()
 	g, ctx := errgroup.WithContext(ctx)
 
+	var admissionMetrics *metrics.Admission
+	if cfg.MetricsPort != 0 {
+		registry := metrics.NewRegistry()
+		admissionMetrics = metrics.NewAdmission(registry)
+		g.Go(func() error {
+			// Metrics are not essential, so keep serving admission requests without them
+			if err := metrics.Serve(ctx, cfg.MetricsPort, metrics.Handler(registry), log); err != nil {
+				log.Error("metrics are not available", "error", err)
+			}
+			return nil
+		})
+	}
+
 	g.Go(func() error {
 		kubeClient, err := kubernetes.NewInClusterClient()
 		if err != nil {
@@ -88,6 +107,7 @@ func main() {
 			TLSCertPath:  cfg.WebhookTLSCertPath,
 			TLSKeyPath:   cfg.WebhookTLSKeyPath,
 			KubeClient:   kubeClient,
+			Metrics:      admissionMetrics,
 		})
 		if lErr := server.Run(ctx); lErr != nil {
 			lErr.Print()

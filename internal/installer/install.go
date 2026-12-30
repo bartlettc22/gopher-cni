@@ -2,6 +2,7 @@ package install
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -84,7 +85,11 @@ func (in *Installer) Install(ctx context.Context) *logging.Error {
 		return log.StructuredError("error creating kubeconfig file", "error", err)
 	}
 
-	if in.cniConfigFilepath, err = createCNIConfigFile(in.cfg, in.kubeconfigFilepath); err != nil {
+	if in.cniConfigFilepath, err = createCNIConfigFile(ctx, in.cfg, in.kubeconfigFilepath); err != nil {
+		if ctx.Err() != nil {
+			log.Info("context cancelled while waiting for a CNI config file, cleaning up")
+			return nil
+		}
 		return log.StructuredError("error creating CNI config file", "error", err)
 	}
 
@@ -124,11 +129,11 @@ func (in *Installer) recoverPods(ctx context.Context, installedAt time.Time) {
 func (in *Installer) Uninstall() {
 	log.Info("uninstalling CNI plugin")
 
-	if len(in.cniConfigFilepath) > 0 && utils.FileExists(in.cniConfigFilepath) {
-		log.Info("removing CNI plugin config from CNI config file", "path", in.cniConfigFilepath)
-		if err := uninstallCNIConfig(in.cniConfigFilepath); err != nil {
-			log.Error("error removing CNI plugin config from CNI config file", "error", err)
-		}
+	if err := in.removeFromCNIConfig(); err != nil {
+		// While the plugin is in the CNI config, the container runtime runs it for every
+		// new pod on the node. Without its binary and kubeconfig, those pods can't start.
+		log.Error("error removing CNI plugin config from CNI config file; keeping the plugin's binary and kubeconfig", "error", err)
+		return
 	}
 
 	if len(in.kubeconfigFilepath) > 0 && utils.FileExists(in.kubeconfigFilepath) {
@@ -146,4 +151,30 @@ func (in *Installer) Uninstall() {
 	}
 
 	log.Info("uninstalled")
+}
+
+// removeFromCNIConfig removes the plugin from the CNI config file that it was added to. If
+// this installer didn't get that far, it removes the plugin from the config file that the
+// container runtime uses, where an installer that was killed may have left it.
+func (in *Installer) removeFromCNIConfig() error {
+	path := in.cniConfigFilepath
+	if path == "" {
+		var err error
+		path, err = getDefaultCNINetwork(filepath.Join(in.cfg.MountedHostDir, in.cfg.CNINetDir))
+		if errors.Is(err, errNoCNIConfig) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		// Don't rewrite the primary CNI's file if there is nothing to remove
+		if found, err := cniConfigHasPlugin(path); err != nil || !found {
+			return err
+		}
+	} else if !utils.FileExists(path) {
+		return nil
+	}
+
+	log.Info("removing CNI plugin config from CNI config file", "path", path)
+	return uninstallCNIConfig(path)
 }

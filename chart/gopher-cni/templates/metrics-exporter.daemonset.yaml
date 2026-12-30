@@ -1,0 +1,87 @@
+{{- if .Values.metrics.plugin.enabled }}
+{{- $image := printf "%s:%s" .Values.installer.image.repository (.Values.installer.image.tag | default .Chart.AppVersion) -}}
+# Serves the installer's metrics on the pod network. The installer itself runs on the host
+# network, where a port would be open on every node.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ include "gopher-cni.fullname" . }}-metrics-exporter
+  labels:
+    {{- include "gopher-cni.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "gopher-cni.metricsExporterSelectorLabels" . | nindent 6 }}
+  updateStrategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 10%
+  template:
+    metadata:
+      {{- with .Values.metrics.plugin.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "gopher-cni.metricsExporterSelectorLabels" . | nindent 8 }}
+        {{- with .Values.metrics.plugin.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Doesn't use the Kubernetes API
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.metrics.plugin.podSecurityContext | nindent 8 }}
+      containers:
+      - name: gopher-cni-metrics-exporter
+        image: "{{ $image }}"
+        imagePullPolicy: {{ .Values.installer.image.pullPolicy }}
+        args: ["metrics-exporter"]
+        env:
+        - name: LOG_LEVEL
+          value: {{ .Values.logLevel }}
+        - name: LOG_FORMAT
+          value: {{ .Values.logFormat }}
+        - name: METRICS_PORT
+          value: {{ .Values.metrics.plugin.port | quote }}
+        - name: UDS_SOCKET_ADDRESS
+          value: {{ printf "%s/log.sock" .Values.installer.config.udsSocketDir }}
+        ports:
+        - name: metrics
+          containerPort: {{ .Values.metrics.plugin.port }}
+          protocol: TCP
+        readinessProbe:
+          tcpSocket:
+            port: metrics
+        resources:
+          {{- toYaml .Values.metrics.plugin.resources | nindent 10 }}
+        securityContext:
+          {{- toYaml .Values.metrics.plugin.securityContext | nindent 10 }}
+        volumeMounts:
+        # The directory rather than the socket, which is replaced when the installer restarts
+        - name: uds-socket
+          mountPath: {{ .Values.installer.config.udsSocketDir }}
+          readOnly: true
+      volumes:
+      - name: uds-socket
+        hostPath:
+          path: {{ .Values.installer.config.udsSocketDir }}
+          type: DirectoryOrCreate
+      # Runs on the same nodes as the installer
+      {{- with .Values.installer.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.installer.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.installer.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -98,6 +98,25 @@ func TestHandleLog_MultipleLines(t *testing.T) {
 `, buf.String())
 }
 
+// TestHandleOperation tests that valid operations are passed on
+func TestHandleOperation(t *testing.T) {
+	var got []Operation
+	logger := NewUDSLogger()
+	send := func(body string) int {
+		w := httptest.NewRecorder()
+		logger.loggingServer.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, UDSOperationPath, strings.NewReader(body)))
+		return w.Code
+	}
+
+	const valid = `{"command":"ADD","outcome":"configured","duration_seconds":0.25}`
+	assert.Equal(t, http.StatusOK, send(valid), "must be accepted even if metrics are disabled")
+
+	logger.OnOperation = func(op Operation) { got = append(got, op) }
+	assert.Equal(t, http.StatusOK, send(valid))
+	assert.Equal(t, http.StatusBadRequest, send("{invalid"))
+	assert.Equal(t, []Operation{{Command: "ADD", Outcome: OutcomeConfigured, DurationSeconds: 0.25}}, got)
+}
+
 // TestProcessLog_MissingFields tests handling of incomplete log data
 func TestProcessLog_MissingFields(t *testing.T) {
 	var buf bytes.Buffer

@@ -6,6 +6,7 @@ import (
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
 	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
+	"github.com/bartlettc22/gopher-cni/internal/metrics"
 	"github.com/bartlettc22/gopher-cni/internal/wireguard"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -64,6 +65,9 @@ type WebhookConfig struct {
 
 	// KubeClient is the Kubernetes client for reading secrets and services
 	KubeClient kubernetes.Client
+
+	// Metrics counts admission requests. Nothing is counted if it is nil.
+	Metrics *metrics.Admission
 }
 
 // DefaultWebhookConfig returns the default webhook configuration
