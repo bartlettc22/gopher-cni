@@ -126,6 +126,7 @@ All flags can also be set via environment variables (`WEBHOOK_PORT`, `WEBHOOK_IM
 Common issues:
 
 - **Pod rejected at admission** — check the rejection message; it will identify the specific annotation that failed validation
+- **Pod stuck in `ContainerCreating`** — check the CNI plugin's logs. The installer pod on the same node logs the outcome of each operation: `kubectl logs -n gopher-cni <installer-pod> | grep cni-plugin`. Set the chart's `logLevel` to `debug` for more detail
 - **WireGuard tunnel not established** — verify the secret exists in the pod's namespace and the `wg.conf` is valid
 - **DNS not resolving** — confirm the WireGuard config includes a `DNS =` line; to keep cluster names resolvable, use `gopher.cni/split-tunnel-dns-zones` (see [Split DNS](docs/CONFIGURATION.md#split-dns))
 - **Certificate not ready** — check cert-manager logs and `kubectl describe certificate -n gopher-cni-system`

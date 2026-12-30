@@ -20,52 +20,42 @@ var newKubeClient = kubernetes.NewClientFromConfigFile
 var setupViaHost func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, *slog.Logger) error = setupWGViaHost
 var setupViaContainer func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, *slog.Logger) error = setupWGViaContainer
 
-func Add(args *skel.CmdArgs) (err error) {
+func Add(args *skel.CmdArgs) error {
+	return run("ADD", args, slog.LevelInfo, add)
+}
 
-	conf, err := LoadNetConf(args.StdinData)
-	if err != nil {
-		return fmt.Errorf("unable to parse CNI ADD configuration %s: %w", string(args.StdinData), err)
-	}
-
-	log, err := newLogger(conf, args, "ADD")
-	if err != nil {
-		return fmt.Errorf("unable to configure logging: %w", err)
-	}
-
-	log.Debug("processing CNI ADD request", "netConf", conf, "args", args)
-
+func add(conf *cni.PluginConfig, args *skel.CmdArgs, log *slog.Logger) ([]any, error) {
 	if conf.PrevResult == nil {
-		return e(log, "CNI configuration error", fmt.Errorf("plugin type %s does not work without a previous result", version.CNI_PLUGIN_TYPE))
+		return nil, fmt.Errorf("CNI configuration error: plugin type %s does not work without a previous result", version.CNI_PLUGIN_TYPE)
 	}
 	log.Debug("CNI previous result", "previous", conf.PrevResult)
 
 	if conf.Kubernetes == nil || conf.Kubernetes.Kubeconfig == "" {
-		return e(log, "CNI Kubernetes config not provided", nil)
+		return nil, fmt.Errorf("CNI Kubernetes config not provided")
 	}
 
 	kubeClient, err := newKubeClient(conf.Kubernetes.Kubeconfig)
 	if err != nil {
-		return e(log, "failed to create Kubernetes client", err)
+		return nil, fmt.Errorf("failed to create Kubernetes client: %w", err)
 	}
 
 	k8s, err := newKubeProviderFromCNI(conf.Kubernetes, args, kubeClient, log)
 	if err != nil {
-		return e(log, "failed to create Kubernetes provider", err)
+		return nil, fmt.Errorf("failed to create Kubernetes provider: %w", err)
 	}
-
-	// Update logger with namespace and pod name
-	log = log.With("namespace", k8s.PodNamespace(), "pod", k8s.PodName())
 
 	rawWgConf, err := k8s.FetchRawWireguardConfig()
 	if err != nil {
-		return e(log, "failed to fetch wireguard config", err)
+		return nil, fmt.Errorf("failed to fetch wireguard config: %w", err)
 	}
+
+	outcome := []any{"outcome", "skipped"}
 
 	// rawWgConf is nil if the resource was excluded
 	if rawWgConf != nil {
 		wgConfig, err := wireguard.ParseConfig(rawWgConf)
 		if err != nil {
-			return e(log, "failed to unmarshal wireguard config", err)
+			return nil, fmt.Errorf("failed to unmarshal wireguard config: %w", err)
 		}
 
 		// Parse all WireGuard interface addresses for assignment to the interface
@@ -73,7 +63,7 @@ func Add(args *skel.CmdArgs) (err error) {
 		for _, ipnet := range wgConfig.Addresses {
 			addr, err := netlink.ParseAddr(ipnet.String())
 			if err != nil {
-				return e(log, "failed to parse wireguard address", err)
+				return nil, fmt.Errorf("failed to parse wireguard address: %w", err)
 			}
 			wgAddrs = append(wgAddrs, addr)
 		}
@@ -82,23 +72,26 @@ func Add(args *skel.CmdArgs) (err error) {
 
 		splitTunnelCIDRs, err := k8s.SplitTunnelCIDRs()
 		if err != nil {
-			return e(log, "failed to parse split-tunnel CIDRs", err)
+			return nil, fmt.Errorf("failed to parse split-tunnel CIDRs: %w", err)
 		}
 
 		switch k8s.CNIMode() {
 		case cni.CNIModeHostOrigin:
 			if err := setupViaHost(args.Netns, cni.InterfaceName, wgConfig.WGConfig, wgAddrs, protectedNets, splitTunnelCIDRs, log); err != nil {
-				return e(log, "failed to setup network (host-origin)", err)
+				return nil, fmt.Errorf("failed to setup network (host-origin): %w", err)
 			}
 		case cni.CNIModePodOrigin:
 			if err := setupViaContainer(args.Netns, cni.InterfaceName, wgConfig.WGConfig, wgAddrs, protectedNets, splitTunnelCIDRs, log); err != nil {
-				return e(log, "failed to setup network (pod-origin)", err)
+				return nil, fmt.Errorf("failed to setup network (pod-origin): %w", err)
 			}
 		default:
-			return e(log, "unknown CNI mode", fmt.Errorf("unknown CNI mode: %s", k8s.CNIMode()))
+			return nil, fmt.Errorf("unknown CNI mode: %s", k8s.CNIMode())
 		}
+		outcome = []any{"outcome", "configured", "mode", k8s.CNIMode()}
 	}
 
-	log.Debug("done")
-	return cnitypes.PrintResult(conf.PrevResult, conf.CNIVersion)
+	if err := cnitypes.PrintResult(conf.PrevResult, conf.CNIVersion); err != nil {
+		return nil, fmt.Errorf("failed to print result: %w", err)
+	}
+	return outcome, nil
 }

@@ -2,6 +2,20 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- The CNI plugin now logs one line for each ADD, DEL and CHECK at the default `info` level, with the pod, the outcome and how long it took. ADD also says whether the pod was `configured` or `skipped`. Previously only errors from ADD were logged. The lines appear in the logs of the installer pod on the same node, with `component=cni-plugin`. Successful STATUS calls are still logged only at `debug`, because the container runtime makes them every few seconds. See #14
+
+### Changed
+- The plugin's error log lines now have the message `CNI <command> failed`, with the full reason in the `error` attribute. Previously the message was the step that failed
+- The `args` and `path` attributes are now only on the `debug` line for each request, instead of on every line. The `namespace` and `pod` attributes are now on every line for a pod
+
+### Fixed
+- The plugin now logs errors in its network config. Previously they were only returned to the container runtime
+- The plugin's logs are no longer lost if the installer pod can't be reached, for example while it restarts. They are written to stderr instead, which containerd includes in its own log if the operation succeeds. If the operation fails, containerd discards them and reports only the error
+- A log server that doesn't respond no longer slows down pod creation and deletion by up to 2 seconds for each log line. Logs are now sent in the background, and can delay an operation by at most half a second in total
+
 ## [0.13.0]
 
 ### Added

@@ -3,13 +3,16 @@ package udslog
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/bartlettc22/gopher-cni/internal/logging"
@@ -17,6 +20,9 @@ import (
 
 const (
 	UDSLogPath = "/log"
+
+	// DefaultSocketAddress is the default path of the log server's socket on the host
+	DefaultSocketAddress = "/var/run/gopher-cni/log.sock"
 )
 
 type UDSLogger struct {
@@ -81,26 +87,36 @@ func (l *UDSLogger) StartUDSLogServer(ctx context.Context, sockAddress string) *
 	return nil
 }
 
+// handleLog processes a request with one or more log lines, each a JSON object.
+// Anything other than a 200 response tells the plugin to log the lines elsewhere.
 func (l *UDSLogger) handleLog(w http.ResponseWriter, req *http.Request) {
 	if req.Body == nil {
 		return
 	}
 	defer req.Body.Close()
-	data, err := io.ReadAll(req.Body)
-	if err != nil {
-		l.serverLogger.Error("failed to read log report from cni plugin", "error", err)
-		return
+
+	// Read everything first, so that the request is either logged or rejected as a whole
+	var lines []map[string]any
+	decoder := json.NewDecoder(req.Body)
+	for {
+		var data map[string]any
+		err := decoder.Decode(&data)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			l.serverLogger.Error("failed to read logs from CNI plugin", "error", err)
+			http.Error(w, "invalid log data", http.StatusBadRequest)
+			return
+		}
+		lines = append(lines, data)
 	}
-	l.processLog(data)
+	for _, data := range lines {
+		l.processLog(data)
+	}
 }
 
-func (l *UDSLogger) processLog(body []byte) {
-
-	var data map[string]any
-	if err := json.Unmarshal(body, &data); err != nil {
-		l.serverLogger.Error("failed to unmarshal CNI plugin log", "error", err)
-		return
-	}
+func (l *UDSLogger) processLog(data map[string]any) {
 
 	// Extract standard fields
 	msg, _ := data["msg"].(string)
@@ -124,10 +140,10 @@ func (l *UDSLogger) processLog(body []byte) {
 	record := slog.NewRecord(t, level, msg, 0)
 	record.AddAttrs(slog.Any("component", "cni-plugin"))
 
-	// Add remaining attributes
-	for k, v := range data {
+	// Add remaining attributes, in a consistent order
+	for _, k := range slices.Sorted(maps.Keys(data)) {
 		if k != "msg" && k != "level" && k != "time" {
-			record.AddAttrs(slog.Any(k, v))
+			record.AddAttrs(slog.Any(k, data[k]))
 		}
 	}
 

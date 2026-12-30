@@ -39,7 +39,7 @@ func loadConfig() (*config, error) {
 		CNINetDir:        utils.GetEnv("CNI_NET_DIR", "/etc/cni/net.d"),
 		CNIBinSourceDir:  utils.GetEnv("CNI_BIN_SOURCE_DIR", "/cni"),
 		CNIBinTargetDir:  utils.GetEnv("CNI_BIN_TARGET_DIR", "/opt/cni/bin"),
-		UDSSocketAddress: utils.GetEnv("UDS_SOCKET_ADDRESS", "/var/run/gopher-cni/log.sock"),
+		UDSSocketAddress: utils.GetEnv("UDS_SOCKET_ADDRESS", udslog.DefaultSocketAddress),
 		LogLevel:         utils.GetEnv("LOG_LEVEL", "info"),
 		LogFormat:        utils.GetEnv("LOG_FORMAT", "text"),
 		NodeName:         utils.GetEnv("NODE_NAME", ""),
