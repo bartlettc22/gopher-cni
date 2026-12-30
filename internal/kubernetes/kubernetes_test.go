@@ -11,8 +11,8 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 )
 
@@ -20,9 +20,43 @@ func newTestClient(t *testing.T, handler http.HandlerFunc) *KubeClient {
 	t.Helper()
 	srv := httptest.NewServer(handler)
 	t.Cleanup(srv.Close)
-	clientset, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+	client, err := newKubeClient(&rest.Config{Host: srv.URL})
 	require.NoError(t, err)
-	return &KubeClient{client: clientset}
+	return client
+}
+
+func TestGet(t *testing.T) {
+	responses := map[string]string{
+		"/api/v1/namespaces/ns/pods/app":              `{"kind":"Pod","apiVersion":"v1","metadata":{"name":"app"}}`,
+		"/api/v1/namespaces/ns/secrets/wg":            `{"kind":"Secret","apiVersion":"v1","data":{"wg.conf":"aGk="}}`,
+		"/api/v1/namespaces/kube-system/services/dns": `{"kind":"Service","apiVersion":"v1","spec":{"clusterIP":"10.96.0.10"}}`,
+	}
+	client := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		body, ok := responses[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			body = `{"kind":"Status","apiVersion":"v1","status":"Failure","reason":"NotFound","code":404}`
+		}
+		_, _ = w.Write([]byte(body))
+	})
+	ctx := context.Background()
+
+	pod, err := client.GetPod(ctx, "ns", "app")
+	require.NoError(t, err)
+	assert.Equal(t, "app", pod.Name)
+
+	value, err := client.FetchSecretKey(ctx, "ns", "wg", "wg.conf")
+	require.NoError(t, err)
+	assert.Equal(t, "hi", string(value))
+
+	ip, err := client.GetServiceClusterIP(ctx, "kube-system", "dns")
+	require.NoError(t, err)
+	assert.Equal(t, "10.96.0.10", ip)
+
+	_, err = client.GetPod(ctx, "ns", "missing")
+	assert.True(t, apierrors.IsNotFound(err), "got error: %v", err)
 }
 
 func TestListPodsOnNode(t *testing.T) {

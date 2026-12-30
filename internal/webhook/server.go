@@ -11,19 +11,26 @@ import (
 	"github.com/bartlettc22/gopher-cni/internal/logging"
 )
 
+// drainDelay is how long the server keeps accepting requests after it is told to shut
+// down. The API server can still be routed to a terminating pod until its removal from
+// the Service reaches every node, and a refused connection would reject a pod.
+const drainDelay = 5 * time.Second
+
 // Server represents the webhook server
 type Server struct {
 	Config     *WebhookConfig
 	httpServer *http.Server
 	log        *logging.Logger
+	drainDelay time.Duration
 }
 
 // NewServer creates a new webhook server
 func NewServer(config *WebhookConfig) *Server {
 	log := logging.New("component", "webhook-server")
 	return &Server{
-		Config: config,
-		log:    log,
+		Config:     config,
+		log:        log,
+		drainDelay: drainDelay,
 	}
 }
 
@@ -85,7 +92,12 @@ func (s *Server) Run(ctx context.Context) *logging.Error {
 		return s.log.StructuredError("server error", "error", err)
 
 	case <-ctx.Done():
-		s.log.Info("received shutdown signal")
+		s.log.Info("received shutdown signal, draining", "delay", s.drainDelay)
+		select {
+		case err := <-serverErrors:
+			return s.log.StructuredError("server error", "error", err)
+		case <-time.After(s.drainDelay):
+		}
 
 		// Attempt graceful shutdown
 		if err := s.httpServer.Shutdown(context.Background()); err != nil {

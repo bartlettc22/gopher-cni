@@ -8,7 +8,9 @@ import (
 	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/fields"
-	"k8s.io/client-go/kubernetes"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/serializer"
+	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
@@ -21,17 +23,53 @@ type Client interface {
 	GetServiceClusterIP(ctx context.Context, namespace, name string) (string, error)
 }
 
+// scheme holds only the API groups that are used. client-go's generated clientset
+// is avoided because it links in every group, which about doubles the size of the binaries.
+var scheme = runtime.NewScheme()
+
+func init() {
+	utilruntime.Must(v1.AddToScheme(scheme))
+	utilruntime.Must(policyv1.AddToScheme(scheme))
+}
+
 type KubeClient struct {
-	client *kubernetes.Clientset
+	client rest.Interface // for the core/v1 API
+}
+
+// newKubeClient returns a client for the API server described by config.
+func newKubeClient(config *rest.Config) (*KubeClient, error) {
+	config = rest.CopyConfig(config)
+	config.APIPath = "/api"
+	config.GroupVersion = &v1.SchemeGroupVersion
+	config.NegotiatedSerializer = serializer.NewCodecFactory(scheme).WithoutConversion()
+	if config.UserAgent == "" {
+		config.UserAgent = rest.DefaultKubernetesUserAgent()
+	}
+	client, err := rest.RESTClientFor(config)
+	if err != nil {
+		return nil, err
+	}
+	return &KubeClient{client: client}, nil
+}
+
+// get reads the named object into obj.
+func (k KubeClient) get(ctx context.Context, resource, namespace, name string, obj runtime.Object) error {
+	return k.client.Get().UseProtobufAsDefault().
+		Namespace(namespace).Resource(resource).Name(name).
+		Do(ctx).Into(obj)
 }
 
 func (k KubeClient) GetPod(ctx context.Context, namespace, name string) (*v1.Pod, error) {
-	return k.client.CoreV1().Pods(namespace).Get(ctx, name, metav1.GetOptions{})
+	pod := &v1.Pod{}
+	if err := k.get(ctx, "pods", namespace, name, pod); err != nil {
+		return nil, err
+	}
+	return pod, nil
 }
 
 func (k KubeClient) FetchSecretKey(ctx context.Context, namespace, name, key string) ([]byte, error) {
-	secret, err := k.client.CoreV1().Secrets(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
+	secret := &v1.Secret{}
+	if err := k.get(ctx, "secrets", namespace, name, secret); err != nil {
 		return nil, err
 	}
 	if val, ok := secret.Data[key]; ok {
@@ -41,8 +79,8 @@ func (k KubeClient) FetchSecretKey(ctx context.Context, namespace, name, key str
 }
 
 func (k KubeClient) GetServiceClusterIP(ctx context.Context, namespace, name string) (string, error) {
-	svc, err := k.client.CoreV1().Services(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
+	svc := &v1.Service{}
+	if err := k.get(ctx, "services", namespace, name, svc); err != nil {
 		return "", err
 	}
 	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == "None" {
@@ -54,10 +92,12 @@ func (k KubeClient) GetServiceClusterIP(ctx context.Context, namespace, name str
 // ListPodsOnNode returns the pods in all namespaces that are assigned to the node
 // and match the label selector.
 func (k KubeClient) ListPodsOnNode(ctx context.Context, nodeName, labelSelector string) ([]v1.Pod, error) {
-	list, err := k.client.CoreV1().Pods(metav1.NamespaceAll).List(ctx, metav1.ListOptions{
-		FieldSelector: fields.OneTermEqualSelector("spec.nodeName", nodeName).String(),
-		LabelSelector: labelSelector,
-	})
+	list := &v1.PodList{}
+	err := k.client.Get().UseProtobufAsDefault().
+		Resource("pods").
+		Param("fieldSelector", fields.OneTermEqualSelector("spec.nodeName", nodeName).String()).
+		Param("labelSelector", labelSelector).
+		Do(ctx).Into(list)
 	if err != nil {
 		return nil, err
 	}
@@ -66,12 +106,15 @@ func (k KubeClient) ListPodsOnNode(ctx context.Context, nodeName, labelSelector 
 
 // EvictPod evicts the pod, unless it has changed since it was read.
 func (k KubeClient) EvictPod(ctx context.Context, pod *v1.Pod) error {
-	return k.client.CoreV1().Pods(pod.Namespace).EvictV1(ctx, &policyv1.Eviction{
+	eviction := &policyv1.Eviction{
 		ObjectMeta: metav1.ObjectMeta{Namespace: pod.Namespace, Name: pod.Name},
 		DeleteOptions: &metav1.DeleteOptions{
 			Preconditions: &metav1.Preconditions{UID: &pod.UID, ResourceVersion: &pod.ResourceVersion},
 		},
-	})
+	}
+	return k.client.Post().
+		Namespace(pod.Namespace).Resource("pods").Name(pod.Name).SubResource("eviction").
+		Body(eviction).Do(ctx).Error()
 }
 
 // NewClientFromConfigFile returns a Kubernetes client from the given kubeconfig file
@@ -81,14 +124,12 @@ func NewClientFromConfigFile(kubeConfigFile string) (Client, error) {
 		return nil, fmt.Errorf("failed building kubernetes config with kubeconfig %s: %w", kubeConfigFile, err)
 	}
 
-	clientset, err := kubernetes.NewForConfig(kubeconfig)
+	client, err := newKubeClient(kubeconfig)
 	if err != nil {
 		return nil, fmt.Errorf("failed setting up kubernetes client with kubeconfig: %w", err)
 	}
 
-	return &KubeClient{
-		client: clientset,
-	}, nil
+	return client, nil
 }
 
 // NewInClusterClient returns a Kubernetes client using in-cluster configuration
@@ -99,12 +140,10 @@ func NewInClusterClient() (*KubeClient, error) {
 		return nil, fmt.Errorf("failed to get in-cluster config: %w", err)
 	}
 
-	clientset, err := kubernetes.NewForConfig(config)
+	client, err := newKubeClient(config)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create kubernetes client: %w", err)
 	}
 
-	return &KubeClient{
-		client: clientset,
-	}, nil
+	return client, nil
 }

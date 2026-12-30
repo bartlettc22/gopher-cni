@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,7 +15,6 @@ import (
 	"github.com/bartlettc22/gopher-cni/internal/cni"
 	"github.com/bartlettc22/gopher-cni/internal/udslog"
 	"github.com/containernetworking/cni/pkg/skel"
-	"github.com/google/uuid"
 )
 
 // UDSLogWriter implements io.Writer and sends logs to a UDS server via HTTP
@@ -91,7 +91,7 @@ func newLogger(conf *cni.PluginConfig, args *skel.CmdArgs, funcName string) (*sl
 	}
 
 	return base.With(
-		"eventID", uuid.New(),
+		"eventID", rand.Text(),
 		"containerID", args.ContainerID,
 		"netNSName", args.Netns,
 		"interface", args.IfName,

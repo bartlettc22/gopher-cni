@@ -60,123 +60,126 @@ helm uninstall gopher-cni --namespace gopher-cni
 
 The following table lists the configurable parameters of the Gopher CNI chart and their default values.
 
-### Image
+### General
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `image.repository` | Image repository | `ghcr.io/bartlettc22/gopher-cni` |
-| `image.tag` | Image tag | `""` (uses chart appVersion) |
-| `image.pullPolicy` | Image pull policy | `IfNotPresent` |
-| `imagePullSecrets` | Image pull secrets | `[]` |
+| `imagePullSecrets` | Image pull secrets for the installer and webhook pods | `[]` |
 | `nameOverride` | Override chart name | `""` |
 | `fullnameOverride` | Override fully-qualified app name | `""` |
-
-### Logging
-
-| Parameter | Description | Default |
-|-----------|-------------|---------|
 | `logLevel` | Log level (`debug`, `info`, `warn`, `error`) | `info` |
 | `logFormat` | Log format (`json`, `text`) | `json` |
+| `serviceAccount.annotations` | Annotations for the service account, which the installer and webhook share | `{}` |
+| `serviceAccount.name` | Service account name | `""` (generated from the release name) |
 
-### CNI
+### Installer
+
+The DaemonSet that installs the CNI plugin on every node.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `cni.host.cniNetDir` | Host path for CNI config files | `/etc/cni/net.d` |
-| `cni.host.binPath` | Host path for CNI binaries | `/opt/cni/bin` |
-| `cni.host.udsSocketDir` | Host path for the UDS log socket directory | `/var/run/gopher-cni` |
-| `cni.containerHostPathPrefix` | Container mount prefix for host paths | `/host` |
+| `installer.image.repository` | Installer image repository | `ghcr.io/bartlettc22/gopher-cni-installer` |
+| `installer.image.tag` | Installer image tag | `""` (uses chart appVersion) |
+| `installer.image.pullPolicy` | Installer image pull policy | `IfNotPresent` |
+| `installer.config.mountedHostDir` | Directory in the container where host paths are mounted | `/host` |
+| `installer.config.cniNetDir` | Host path for CNI config files | `/etc/cni/net.d` |
+| `installer.config.cniBinTargetDir` | Host path for CNI binaries | `/opt/cni/bin` |
+| `installer.config.udsSocketDir` | Host path for the UDS log socket directory | `/var/run/gopher-cni` |
 | `installer.hostNetwork` | Run the installer DaemonSet on the host network, so it does not depend on the CNI chain it installs | `true` |
 | `installer.recoverPods` | Evict pods that started on a node before the plugin was installed there, so that their controllers recreate them. Allows the chart's service account to evict pods in any namespace | `true` |
+| `installer.priorityClassName` | Priority class of the installer pods. Some providers (for example, GKE) only allow the default outside `kube-system` if the namespace has a ResourceQuota for it. Set to `""` for the cluster's default priority | `system-node-critical` |
+| `installer.readinessProbe` | Readiness probe of the installer. By default, a pod is ready while the plugin's binary, kubeconfig and CNI config entry are in place on its node | exec `/gopher-installer ready` |
+| `installer.podAnnotations` | Annotations added to the pods | `{}` |
+| `installer.podLabels` | Labels added to the pods | `{}` |
+| `installer.podSecurityContext` | Pod-level security context | `{}` |
+| `installer.securityContext` | Container-level security context, in addition to `runAsUser: 0` | `{}` |
+| `installer.resources` | Resource requests and limits | `{}` |
+| `installer.nodeSelector` | Node selector | `{}` |
+| `installer.tolerations` | Tolerations. The default also runs the installer on control plane nodes | `[{operator: Exists, effect: NoSchedule}]` |
+| `installer.affinity` | Affinity rules | `{}` |
+
+### Sidecar
+
+The image that the webhook injects into pods that use gopher-cni.
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `sidecar.image.repository` | Sidecar image repository | `ghcr.io/bartlettc22/gopher-cni-sidecar` |
+| `sidecar.image.tag` | Sidecar image tag | `""` (uses chart appVersion) |
+| `sidecar.image.pullPolicy` | Sidecar image pull policy | `IfNotPresent` |
 
 ### Webhook
 
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `webhook.port` | Webhook server port | `8443` |
-| `webhook.injectedImage` | Image used for injected init/sidecar containers | `""` (uses daemonset image) |
-| `webhook.tls.certPath` | Path to TLS certificate inside the container | `/etc/webhook/certs/tls.crt` |
-| `webhook.tls.keyPath` | Path to TLS private key inside the container | `/etc/webhook/certs/tls.key` |
-| `webhook.failurePolicy` | Webhook failure policy (`Fail` or `Ignore`) | `Fail` |
-| `webhook.timeoutSeconds` | Webhook timeout in seconds | `10` |
-
-### Certificate (cert-manager)
+The Deployment that serves the admission webhooks.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `certificate.enabled` | Create a cert-manager Certificate resource | `true` |
-| `certificate.duration` | Certificate validity duration | `2160h` (90 days) |
-| `certificate.renewBefore` | Renew certificate before expiry | `360h` (15 days) |
-| `certificate.issuer.create` | Create a self-signed Issuer and CA | `true` |
-| `certificate.issuer.name` | Name of an existing Issuer to use (requires `issuer.create: false`) | `""` |
-| `certificate.issuer.kind` | Issuer kind (`Issuer` or `ClusterIssuer`) | `Issuer` |
+| `webhook.image.repository` | Webhook image repository | `ghcr.io/bartlettc22/gopher-cni-webhook` |
+| `webhook.image.tag` | Webhook image tag | `""` (uses chart appVersion) |
+| `webhook.image.pullPolicy` | Webhook image pull policy | `IfNotPresent` |
+| `webhook.replicaCount` | Number of webhook replicas. Use `1` on single-node clusters, where the PodDisruptionBudget would otherwise stop the node from being drained | `2` |
+| `webhook.podDisruptionBudget.enabled` | Create a PodDisruptionBudget for the webhook | `true` |
+| `webhook.podDisruptionBudget.maxUnavailable` | Replicas that voluntary disruptions can take down at once | `1` |
+| `webhook.config.port` | Port the webhook listens on. If you change it, also change `webhook.service.targetPort` and the port in both probes | `8443` |
+| `webhook.config.coreDNSImage` | CoreDNS image for the split-DNS sidecar | `docker.io/coredns/coredns:1.13.1` |
+| `webhook.config.tls.certPath` | Path to the TLS certificate inside the container | `/etc/webhook/certs/tls.crt` |
+| `webhook.config.tls.keyPath` | Path to the TLS private key inside the container | `/etc/webhook/certs/tls.key` |
+| `webhook.config.failurePolicy` | Webhook failure policy (`Fail` or `Ignore`) | `Fail` |
+| `webhook.config.timeoutSeconds` | Webhook timeout in seconds | `10` |
+| `webhook.podAnnotations` | Annotations added to the pods | `{}` |
+| `webhook.podLabels` | Labels added to the pods | `{}` |
+| `webhook.podSecurityContext` | Pod-level security context | `{}` |
+| `webhook.securityContext` | Container-level security context | non-root user `65534`, no privilege escalation |
+| `webhook.resources` | Resource requests and limits | `{}` |
+| `webhook.livenessProbe` | Liveness probe | HTTPS GET `/health` |
+| `webhook.readinessProbe` | Readiness probe | HTTPS GET `/ready` |
+| `webhook.affinity` | Affinity of the webhook pods. Replaces the default, which prefers to run replicas on different nodes | `{}` |
+| `webhook.service.type` | Kubernetes service type | `ClusterIP` |
+| `webhook.service.port` | Service port | `443` |
+| `webhook.service.targetPort` | Target port on the pod | `8443` |
 
-### Service Account
-
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `serviceAccount.annotations` | Annotations for the service account | `{}` |
-| `serviceAccount.name` | Service account name (auto-generated if empty) | `""` |
-
-### Pod
-
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `podAnnotations` | Annotations added to each pod | `{}` |
-| `podLabels` | Labels added to each pod | `{}` |
-| `podSecurityContext` | Pod-level security context | `{}` |
-| `securityContext` | Container-level security context | `{}` |
-
-### Service
-
-| Parameter | Description | Default |
-|-----------|-------------|---------|
-| `service.type` | Kubernetes service type | `ClusterIP` |
-| `service.port` | Service port | `443` |
-| `service.targetPort` | Target port on the pod | `8443` |
-
-### Resources and Scheduling
+### Webhook certificate (cert-manager)
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `resources.limits.cpu` | CPU limit | `500m` |
-| `resources.limits.memory` | Memory limit | `256Mi` |
-| `resources.requests.cpu` | CPU request | `100m` |
-| `resources.requests.memory` | Memory request | `128Mi` |
-| `livenessProbe` | Liveness probe configuration | HTTPS GET `/health` |
-| `readinessProbe` | Readiness probe configuration | HTTPS GET `/ready` |
-| `nodeSelector` | Node selector | `{}` |
-| `tolerations` | Tolerations (default runs on all nodes including control plane) | `[{operator: Exists, effect: NoSchedule}]` |
-| `affinity` | Affinity rules | `{}` |
+| `webhook.certificate.enabled` | Create a cert-manager Certificate resource | `true` |
+| `webhook.certificate.duration` | Certificate validity duration | `2160h` (90 days) |
+| `webhook.certificate.renewBefore` | Renew certificate before expiry | `360h` (15 days) |
+| `webhook.certificate.issuer.create` | Create a self-signed Issuer and CA | `true` |
+| `webhook.certificate.issuer.name` | Name of an existing Issuer to use (requires `webhook.certificate.issuer.create: false`) | `""` |
+| `webhook.certificate.issuer.kind` | Issuer kind (`Issuer` or `ClusterIssuer`) | `Issuer` |
 
 ### Example: Custom Values
 
 ```yaml
-image:
-  repository: myregistry/gopher-cni
-  tag: "v1.0.0"
+installer:
+  image:
+    repository: myregistry/gopher-cni-installer
+    tag: "v1.0.0"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+  # Run on specific nodes only
+  nodeSelector:
+    node-role.kubernetes.io/worker: "true"
+
+sidecar:
+  image:
+    repository: myregistry/gopher-cni-sidecar
+    tag: "v1.0.0"
 
 webhook:
-  injectedImage: "myregistry/gopher-cni:v1.0.0"
-  failurePolicy: Ignore
-
-resources:
-  limits:
-    cpu: 1000m
-    memory: 512Mi
-  requests:
-    cpu: 200m
-    memory: 256Mi
-
-certificate:
-  issuer:
-    create: false
-    name: my-cluster-issuer
-    kind: ClusterIssuer
-
-# Run on specific nodes only
-nodeSelector:
-  node-role.kubernetes.io/worker: "true"
+  image:
+    repository: myregistry/gopher-cni-webhook
+    tag: "v1.0.0"
+  config:
+    failurePolicy: Ignore
+  certificate:
+    issuer:
+      create: false
+      name: my-cluster-issuer
+      kind: ClusterIssuer
 ```
 
 Install with custom values:
@@ -202,7 +205,7 @@ metadata:
   labels:
     gopher.cni/enabled: "true"
   annotations:
-    gopher.cni/wgconf-secret: "my-wg-secret"   # Secret containing wg0.conf
+    gopher.cni/wgconf-secret: "my-wg-secret"   # Secret with the config in its wg.conf key
 spec:
   containers:
   - name: app
@@ -252,11 +255,11 @@ kubectl get certificate -n gopher-cni
 # Check DaemonSet
 kubectl get daemonset -n gopher-cni
 
-# Check pods (should be one per node)
+# Check pods (one installer per node, plus the webhook replicas)
 kubectl get pods -n gopher-cni -o wide
 
-# View logs from a specific node
-kubectl logs -n gopher-cni -l app.kubernetes.io/name=gopher-cni --tail=50
+# View installer logs, which include the CNI plugin's logs
+kubectl logs -n gopher-cni -l app.kubernetes.io/component=installer --tail=50
 
 # Check webhook configurations
 kubectl get mutatingwebhookconfiguration
@@ -264,6 +267,16 @@ kubectl get validatingwebhookconfiguration
 ```
 
 ## Troubleshooting
+
+### Installer Pod Not Ready
+
+An installer pod is ready only while the plugin is installed on its node; until then, new pods on that node don't get a tunnel. The pod's events say what is missing:
+
+```bash
+kubectl describe pod -n gopher-cni -l app.kubernetes.io/component=installer
+```
+
+`does not include gopher-cni` means that another process, usually the primary CNI, has rewritten the CNI config without the plugin.
 
 ### Certificate Not Ready
 
@@ -292,7 +305,7 @@ kubectl get mutatingwebhookconfiguration <name> -o yaml | grep caBundle
 kubectl get pod <pod-name> -o yaml | grep -A5 'labels:\|annotations:'
 
 # Check webhook logs
-kubectl logs -n gopher-cni -l app.kubernetes.io/name=gopher-cni
+kubectl logs -n gopher-cni -l app.kubernetes.io/component=webhook
 
 # Test with example pod
 kubectl run test-pod --image=nginx --labels="gopher.cni/enabled=true"

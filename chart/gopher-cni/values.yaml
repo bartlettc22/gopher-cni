@@ -50,6 +50,21 @@ installer:
   # chart's service account may evict pods in any namespace.
   recoverPods: true
 
+  # Priority of the installer pods, so that they are scheduled first and are not evicted
+  # when a node runs short of resources. Some providers (for example, GKE) only allow
+  # this class outside kube-system if the namespace has a ResourceQuota for it. Set to
+  # "" to use the cluster's default priority.
+  priorityClassName: system-node-critical
+
+  # Ready only while the plugin's binary, kubeconfig and CNI config entry are in place
+  # on the node
+  readinessProbe:
+    exec:
+      command: ["/gopher-installer", "ready"]
+    initialDelaySeconds: 1
+    periodSeconds: 10
+    timeoutSeconds: 5
+
   # Pod security context
   podSecurityContext: {}
 
@@ -85,7 +100,16 @@ webhook:
     # Overrides the image tag whose default is the chart appVersion
     tag: ""
 
-  replicaCount: 1
+  # With failurePolicy Fail, pods that use gopher-cni can't be created while no replica
+  # is available. Use 1 on single-node clusters: with 2, the PodDisruptionBudget stops
+  # the node from being drained, as evicted replicas have nowhere else to run.
+  replicaCount: 2
+
+  # Limits how many replicas voluntary disruptions, such as node drains, can take down
+  # at once
+  podDisruptionBudget:
+    enabled: true
+    maxUnavailable: 1
 
   # Application config — maps directly to webhook environment variables and k8s webhook settings
   config:
@@ -135,6 +159,7 @@ webhook:
     initialDelaySeconds: 5
     periodSeconds: 10
 
+  # Replaces the default, which prefers to run the replicas on different nodes
   affinity: {}
 
   # cert-manager certificate configuration
