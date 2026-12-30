@@ -52,10 +52,6 @@ func NewInstaller(cfg *Config) *Installer {
 		cfg.MountedHostDir = "/host"
 	}
 
-	if cfg.CNINetDir == "" {
-		cfg.CNINetDir = filepath.Join(cfg.MountedHostDir, "/etc/cni/net.d")
-	}
-
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = "info"
 	}

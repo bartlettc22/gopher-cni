@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- The binaries are about half their previous size or less (on amd64, the installer went from 47 MB to 19 MB, and the CNI plugin and webhook from 28 MB to 15 MB each), because they no longer include Kubernetes API groups that gopher-cni doesn't use
+- The `eventID` in the CNI plugin's logs is now a random 26-character string instead of a UUID
+
 ## [0.12.0]
 
 ### Added

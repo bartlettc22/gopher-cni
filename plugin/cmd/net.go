@@ -39,6 +39,7 @@ func setupWGViaHost(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgA
 	if err != nil {
 		return fmt.Errorf("failed to get container network namespace: %w", err)
 	}
+	defer containerNS.Close()
 
 	// 3. Move the link into the destination network namespace
 	if err := netlink.LinkSetNsFd(wgLink, (int)(containerNS.Fd())); err != nil {
@@ -83,6 +84,7 @@ func setupWGViaContainer(netNSName, wgIfaceName string, wgConfig *wgtypes.Config
 	if err != nil {
 		return fmt.Errorf("failed to get container network namespace: %w", err)
 	}
+	defer containerNS.Close()
 
 	// Perform all operations in the destination (container) network namespace
 	return containerNS.Do(func(_ ns.NetNS) error {

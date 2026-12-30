@@ -96,10 +96,6 @@ func (p CNIProvider) PodNamespace() string {
 	return p.pod.GetNamespace()
 }
 
-func (p CNIProvider) SplitTunnelOverlap() string {
-	return fetchAnnotation(p.pod, cni.AnnotationSplitTunnelOverlap)
-}
-
 func (p CNIProvider) CNIMode() string {
 	if mode := fetchAnnotation(p.pod, cni.AnnotationCNIMode); mode != "" {
 		return mode
@@ -117,22 +113,12 @@ func (p CNIProvider) SplitTunnelCIDRs() ([]*net.IPNet, error) {
 	return utils.ParseIPOrCIDRList(raw)
 }
 
-// fetchLabel returns the value of the label if it exists in the pod's labels
+// fetchLabel returns the value of the pod's label, or "" if it is not set
 func fetchLabel(pod *v1.Pod, label string) string {
-	for k, v := range pod.GetLabels() {
-		if k == label && v != "" {
-			return v
-		}
-	}
-	return ""
+	return pod.GetLabels()[label]
 }
 
-// fetchAnnotation returns the value of the annotation if it exists in the pod's annotations
+// fetchAnnotation returns the value of the pod's annotation, or "" if it is not set
 func fetchAnnotation(pod *v1.Pod, annotation string) string {
-	for k, v := range pod.GetAnnotations() {
-		if k == annotation && v != "" {
-			return v
-		}
-	}
-	return ""
+	return pod.GetAnnotations()[annotation]
 }
