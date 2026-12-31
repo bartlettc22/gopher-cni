@@ -43,6 +43,7 @@ func (s *IntegrationSuite) TestPodOriginFull() {
 	fmt.Println("pod-origin VPN connectivity confirmed")
 
 	s.assertOnlyRepliesBypassTunnel(ctx, podOriginFullNamespace, wgPodName)
+	s.assertTunnelMTU(ctx, podOriginFullNamespace, wgPodName, true)
 }
 
 // TestPodOriginPolicyBlocks verifies that a deny-all-egress NetworkPolicy

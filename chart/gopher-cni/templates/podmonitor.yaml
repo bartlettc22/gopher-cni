@@ -22,6 +22,8 @@ spec:
     interval: {{ . }}
     {{- end }}
     relabelings:
-    - sourceLabels: [__meta_kubernetes_pod_node_name]
+    # Without the action, which the cluster would fill in, Argo CD reports a difference
+    - action: replace
+      sourceLabels: [__meta_kubernetes_pod_node_name]
       targetLabel: node
 {{- end }}

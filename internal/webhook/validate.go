@@ -2,6 +2,7 @@ package webhook
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -47,11 +48,30 @@ func (h *ValidateHandler) validate(ctx context.Context, ar *admissionv1.Admissio
 		return early
 	}
 
-	validationErrors := h.validatePodSpec(ctx, pod.Namespace, &pod.Spec, pod.Annotations)
-	if len(validationErrors) == 0 {
-		return &admissionv1.AdmissionResponse{Allowed: true}
-	}
+	validationErrors := h.validatePodSpec(&pod.Spec, pod.Annotations)
+	splitNets, splitErrors := parseSplitTunnelCIDRs(pod.Annotations[cni.AnnotationSplitTunnelCIDRs])
+	validationErrors = append(validationErrors, splitErrors...)
 
+	configErrors, warnings, err := h.validateWGConfig(ctx, ar.Request.Operation, pod, splitNets)
+	validationErrors = append(validationErrors, configErrors...)
+	if len(validationErrors) > 0 {
+		return invalidPodResponse(validationErrors)
+	}
+	if err != nil {
+		return &admissionv1.AdmissionResponse{
+			Allowed: false,
+			Result: &metav1.Status{
+				Status:  "Failure",
+				Message: fmt.Sprintf("could not validate the WireGuard config: %v", err),
+				Code:    http.StatusInternalServerError,
+			},
+		}
+	}
+	return &admissionv1.AdmissionResponse{Allowed: true, Warnings: warnings}
+}
+
+// invalidPodResponse denies a pod because of the given errors
+func invalidPodResponse(validationErrors []ValidationError) *admissionv1.AdmissionResponse {
 	causes := make([]metav1.StatusCause, len(validationErrors))
 	errorMessages := make([]string, len(validationErrors))
 	for i, ve := range validationErrors {
@@ -76,15 +96,57 @@ func (h *ValidateHandler) validate(ctx context.Context, ar *admissionv1.Admissio
 	}
 }
 
-// validatePodSpec validates the pod specification
-func (h *ValidateHandler) validatePodSpec(ctx context.Context, namespace string, podSpec *corev1.PodSpec, annotations map[string]string) []ValidationError {
-	var errors []ValidationError
+// validateWGConfig checks the pod's WireGuard config, and its split-tunnel CIDRs against that
+// config. It returns an error if the config could not be read.
+//
+// When a pod is updated, the config is not required to exist or to be valid. The tunnel has
+// already been set up, and changes such as removing a finalizer must still be possible.
+func (h *ValidateHandler) validateWGConfig(ctx context.Context, operation admissionv1.Operation, pod *corev1.Pod, splitNets []*net.IPNet) (validationErrors []ValidationError, warnings []string, err error) {
+	secretName := pod.Annotations[cni.AnnotationWGConfSecret]
+	creating := operation == admissionv1.Create
+	if secretName == "" || h.Config.KubeClient == nil || (!creating && len(splitNets) == 0) {
+		return nil, nil, nil
+	}
+
+	wgConfig, err := h.Config.fetchWGConfig(ctx, pod.Namespace, secretName)
+	if err != nil && !creating {
+		validateLogger.Debug("could not read the wireguard config; skipping overlap validation", "error", err)
+		return nil, nil, nil
+	}
+	if invalid := (*ValidationError)(nil); errors.As(err, &invalid) {
+		return []ValidationError{*invalid}, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+
+	if creating {
+		var problems []string
+		problems, warnings = checkWGConfig(wgConfig, pod.Annotations[cni.AnnotationCNIMode])
+		for _, problem := range problems {
+			validationErrors = append(validationErrors, ValidationError{
+				Field:   cni.AnnotationWGConfSecret,
+				Message: fmt.Sprintf("the WireGuard config in secret %q can't work: %s", secretName, problem),
+			})
+		}
+		for i, warning := range warnings {
+			warnings[i] = fmt.Sprintf("gopher-cni: WireGuard config in secret %q: %s", secretName, warning)
+		}
+	}
+	overlapAllowed := pod.Annotations[cni.AnnotationSplitTunnelOverlap] == "allow"
+	return append(validationErrors, validateSplitTunnelOverlap(splitNets, wgConfig.ProtectedNets(), overlapAllowed)...), warnings, nil
+}
+
+// validatePodSpec validates the pod specification and the annotations, except for those that
+// depend on the WireGuard config
+func (h *ValidateHandler) validatePodSpec(podSpec *corev1.PodSpec, annotations map[string]string) []ValidationError {
+	var validationErrors []ValidationError
 
 	validateLogger.Debug("validating pod spec")
 
 	// Validate required annotation: wgconf-secret
 	if annotations == nil || annotations[cni.AnnotationWGConfSecret] == "" {
-		errors = append(errors, ValidationError{
+		validationErrors = append(validationErrors, ValidationError{
 			Field:   cni.AnnotationWGConfSecret,
 			Message: "missing required annotation: " + cni.AnnotationWGConfSecret + " must specify a secret name",
 		})
@@ -93,7 +155,7 @@ func (h *ValidateHandler) validatePodSpec(ctx context.Context, namespace string,
 	// Validate cni-mode annotation if present
 	if cniMode, ok := annotations[cni.AnnotationCNIMode]; ok && cniMode != "" {
 		if cniMode != cni.CNIModePodOrigin && cniMode != cni.CNIModeHostOrigin {
-			errors = append(errors, ValidationError{
+			validationErrors = append(validationErrors, ValidationError{
 				Field:   cni.AnnotationCNIMode,
 				Message: fmt.Sprintf("invalid value '%s': must be '%s' or '%s'", cniMode, cni.CNIModePodOrigin, cni.CNIModeHostOrigin),
 			})
@@ -103,7 +165,7 @@ func (h *ValidateHandler) validatePodSpec(ctx context.Context, namespace string,
 	// Validate split-tunnel-overlap annotation if present
 	if overlap, ok := annotations[cni.AnnotationSplitTunnelOverlap]; ok && overlap != "" {
 		if overlap != "allow" {
-			errors = append(errors, ValidationError{
+			validationErrors = append(validationErrors, ValidationError{
 				Field:   cni.AnnotationSplitTunnelOverlap,
 				Message: fmt.Sprintf("invalid value '%s': must be 'allow'", overlap),
 			})
@@ -112,75 +174,55 @@ func (h *ValidateHandler) validatePodSpec(ctx context.Context, namespace string,
 
 	// Validate nat-pmp annotations if present
 	if natPMP, ok := annotations[cni.AnnotationNATPMP]; ok && natPMP != "true" && natPMP != "false" {
-		errors = append(errors, ValidationError{
+		validationErrors = append(validationErrors, ValidationError{
 			Field:   cni.AnnotationNATPMP,
 			Message: fmt.Sprintf("invalid value '%s': must be 'true' or 'false'", natPMP),
 		})
 	}
 	if gateway := annotations[cni.AnnotationNATPMPGateway]; gateway != "" {
 		if err := validateNATPMPGateway(gateway); err != nil {
-			errors = append(errors, ValidationError{
+			validationErrors = append(validationErrors, ValidationError{
 				Field:   cni.AnnotationNATPMPGateway,
 				Message: err.Error(),
 			})
 		}
 	}
 
-	// Validate split-tunnel CIDR overlap against WireGuard addresses and DNS servers
-	if splitCIDRs, ok := annotations[cni.AnnotationSplitTunnelCIDRs]; ok && splitCIDRs != "" {
-		if secretName := annotations[cni.AnnotationWGConfSecret]; secretName != "" && h.Config.KubeClient != nil {
-			overlapErrors := h.validateSplitTunnelOverlap(ctx, namespace, splitCIDRs, secretName, annotations)
-			errors = append(errors, overlapErrors...)
-		}
-	}
-
 	// Validate host network mode
 	if podSpec.HostNetwork {
-		errors = append(errors, ValidationError{
+		validationErrors = append(validationErrors, ValidationError{
 			Field:   "spec.hostNetwork",
 			Message: "hostNetwork mode is not supported with gopher-cni",
 		})
 	}
 
-	return errors
+	return validationErrors
+}
+
+// parseSplitTunnelCIDRs parses the split-tunnel CIDRs from the annotation, using the same
+// parser as the CNI plugin so that anything accepted here (CIDRs or bare IPs) is accepted
+// there. Tokens are parsed one at a time so that every invalid entry is reported.
+func parseSplitTunnelCIDRs(raw string) (nets []*net.IPNet, validationErrors []ValidationError) {
+	for _, s := range strings.Split(raw, ",") {
+		parsed, err := utils.ParseIPOrCIDRList(s)
+		if err != nil {
+			validationErrors = append(validationErrors, ValidationError{
+				Field:   cni.AnnotationSplitTunnelCIDRs,
+				Message: err.Error(),
+			})
+			continue
+		}
+		nets = append(nets, parsed...)
+	}
+	return nets, validationErrors
 }
 
 // validateSplitTunnelOverlap checks split-tunnel CIDRs against WireGuard addresses and DNS servers.
 // Two-tier rules:
 //   - Same or more specific than a protected net → always reject (explicit route would lose)
 //   - Less specific but overlapping → reject unless split-tunnel-overlap=allow
-func (h *ValidateHandler) validateSplitTunnelOverlap(ctx context.Context, namespace, splitCIDRsRaw, secretName string, annotations map[string]string) []ValidationError {
-	var errors []ValidationError
-
-	// Parse split-tunnel CIDRs from annotation, using the same parser as the CNI
-	// plugin so that anything accepted here (CIDRs or bare IPs) is accepted there.
-	// Tokens are parsed one at a time so that every invalid entry is reported.
-	var splitNets []*net.IPNet
-	for _, s := range strings.Split(splitCIDRsRaw, ",") {
-		parsed, err := utils.ParseIPOrCIDRList(s)
-		if err != nil {
-			errors = append(errors, ValidationError{
-				Field:   cni.AnnotationSplitTunnelCIDRs,
-				Message: err.Error(),
-			})
-			continue
-		}
-		splitNets = append(splitNets, parsed...)
-	}
-	if len(errors) > 0 {
-		return errors
-	}
-
-	wgConfig, err := h.Config.fetchWGConfig(ctx, namespace, secretName)
-	if err != nil {
-		// Secret may not exist yet at admission time; skip overlap check
-		validateLogger.Debug("could not fetch or parse wgconf secret for overlap validation", "error", err)
-		return nil
-	}
-
-	protectedNets := wgConfig.ProtectedNets()
-
-	overlapAllowed := annotations[cni.AnnotationSplitTunnelOverlap] == "allow"
+func validateSplitTunnelOverlap(splitNets, protectedNets []*net.IPNet, overlapAllowed bool) []ValidationError {
+	var validationErrors []ValidationError
 
 	for _, split := range splitNets {
 		splitOnes, _ := split.Mask.Size()
@@ -194,7 +236,7 @@ func (h *ValidateHandler) validateSplitTunnelOverlap(ctx context.Context, namesp
 
 			if splitOnes >= protOnes {
 				// Same or more specific: explicit route via gcni0 would lose; always reject
-				errors = append(errors, ValidationError{
+				validationErrors = append(validationErrors, ValidationError{
 					Field: cni.AnnotationSplitTunnelCIDRs,
 					Message: fmt.Sprintf(
 						"split-tunnel CIDR %s overlaps with protected net %s and is equally or more specific; traffic to %s would bypass WireGuard",
@@ -203,7 +245,7 @@ func (h *ValidateHandler) validateSplitTunnelOverlap(ctx context.Context, namesp
 				})
 			} else if !overlapAllowed {
 				// Less specific: explicit route wins via longest-prefix-match, but reject by default
-				errors = append(errors, ValidationError{
+				validationErrors = append(validationErrors, ValidationError{
 					Field: cni.AnnotationSplitTunnelCIDRs,
 					Message: fmt.Sprintf(
 						"split-tunnel CIDR %s overlaps with protected net %s; set %s=allow to permit this overlap",
@@ -214,5 +256,5 @@ func (h *ValidateHandler) validateSplitTunnelOverlap(ctx context.Context, namesp
 		}
 	}
 
-	return errors
+	return validationErrors
 }

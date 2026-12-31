@@ -231,6 +231,48 @@ PrivateKey = ` + testPrivateKey + `
 ListenPort = 70000`,
 			wantErr: true,
 		},
+		{
+			name: "MTU",
+			input: `[Interface]
+PrivateKey = ` + testPrivateKey + `
+MTU = 1380`,
+			check: func(t *testing.T, cfg *Config) {
+				if cfg.MTU != 1380 {
+					t.Errorf("expected MTU 1380, got %d", cfg.MTU)
+				}
+			},
+		},
+		{
+			name: "no MTU",
+			input: `[Interface]
+PrivateKey = ` + testPrivateKey,
+			check: func(t *testing.T, cfg *Config) {
+				if cfg.MTU != 0 {
+					t.Errorf("expected MTU 0, got %d", cfg.MTU)
+				}
+			},
+		},
+		{
+			name: "invalid MTU",
+			input: `[Interface]
+PrivateKey = ` + testPrivateKey + `
+MTU = large`,
+			wantErr: true,
+		},
+		{
+			name: "MTU too small",
+			input: `[Interface]
+PrivateKey = ` + testPrivateKey + `
+MTU = 575`,
+			wantErr: true,
+		},
+		{
+			name: "MTU too large",
+			input: `[Interface]
+PrivateKey = ` + testPrivateKey + `
+MTU = 65536`,
+			wantErr: true,
+		},
 	}
 
 	for _, tt := range tests {

@@ -1,15 +1,22 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
+	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
 	"github.com/containernetworking/cni/pkg/skel"
 	cnitypes "github.com/containernetworking/cni/pkg/types"
 	cniv1 "github.com/containernetworking/cni/pkg/types/100"
@@ -517,5 +524,90 @@ func TestAdd_ErrorWrapping(t *testing.T) {
 			require.Error(t, err)
 			tt.errorCheck(t, err)
 		})
+	}
+}
+
+// addWithKubernetes runs an ADD for a pod.
+// runtimeConfig is what the container runtime passes, as JSON.
+func addWithKubernetes(t *testing.T, kubeconfig, runtimeConfig string) error {
+	t.Helper()
+	oldStdout := os.Stdout
+	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	require.NoError(t, err)
+	os.Stdout = devNull
+	defer func() {
+		os.Stdout = oldStdout
+		_ = devNull.Close()
+	}()
+	return Add(&skel.CmdArgs{
+		ContainerID: "test",
+		Netns:       "/var/run/netns/test",
+		IfName:      "eth0",
+		Args:        "K8S_POD_NAME=test-pod;K8S_POD_NAMESPACE=default",
+		StdinData: fmt.Appendf(nil, `{
+			"cniVersion": "1.0.0", "name": "test-network", "type": "gopher-cni",
+			"prevResult": {"cniVersion": "1.0.0", "interfaces": [{"name": "eth0"}]},
+			"kubernetes": {"kubeconfig": %q},
+			"runtimeConfig": %s
+		}`, kubeconfig, runtimeConfig),
+	})
+}
+
+// Pods that don't use gopher-cni must be able to start without the API server
+func TestAdd_WithoutAPIServer(t *testing.T) {
+	calls := 0
+	old := newKubeClient
+	t.Cleanup(func() { newKubeClient = old })
+	newKubeClient = func(string) (kubernetes.Client, error) {
+		calls++
+		return nil, errors.New("no API server")
+	}
+
+	for name, tt := range map[string]struct {
+		runtimeConfig  string
+		needsAPIServer bool
+	}{
+		"no gopher-cni annotation":   {`{"io.kubernetes.cri.pod-annotations": {"a": "b"}}`, false},
+		"no annotations":             {`{"io.kubernetes.cri.pod-annotations": {}}`, false},
+		"gopher-cni annotation":      {`{"io.kubernetes.cri.pod-annotations": {"gopher.cni/wgconf-secret": "wg"}}`, true},
+		"annotations not passed":     {`{}`, true},
+		"annotations passed as null": {`{"io.kubernetes.cri.pod-annotations": null}`, true},
+		"no runtime config":          {`null`, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			calls = 0
+			err := addWithKubernetes(t, "/tmp/kubeconfig", tt.runtimeConfig)
+			if tt.needsAPIServer {
+				require.ErrorContains(t, err, "no API server")
+				assert.Equal(t, 1, calls)
+			} else {
+				require.NoError(t, err)
+				assert.Zero(t, calls)
+			}
+		})
+	}
+}
+
+// An API server that accepts connections but never answers must not block pods for long
+func TestAdd_APIServerTimeout(t *testing.T) {
+	old := apiTimeout
+	t.Cleanup(func() { apiTimeout = old })
+	apiTimeout = 200 * time.Millisecond
+
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) })
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(kubeconfig, fmt.Appendf(nil, `{"apiVersion": "v1", "kind": "Config", "current-context": "c",
+		"clusters": [{"name": "c", "cluster": {"server": %q}}], "contexts": [{"name": "c", "context": {"cluster": "c"}}]}`, server.URL), 0o600))
+
+	done := make(chan error, 1)
+	go func() { done <- addWithKubernetes(t, kubeconfig, `{}`) }()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ADD is still waiting for the API server")
 	}
 }

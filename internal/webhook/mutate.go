@@ -3,6 +3,7 @@ package webhook
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -77,6 +78,9 @@ func (h *MutateHandler) mutate(ctx context.Context, ar *admissionv1.AdmissionRev
 	}
 
 	patches, err := h.createPatches(ctx, pod)
+	if invalid := (*ValidationError)(nil); errors.As(err, &invalid) {
+		return invalidPodResponse([]ValidationError{*invalid})
+	}
 	if err != nil {
 		return &admissionv1.AdmissionResponse{
 			Allowed: false,

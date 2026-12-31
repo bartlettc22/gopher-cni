@@ -110,7 +110,7 @@ func TestSetupWGViaHost_Concurrent(t *testing.T) {
 			port := basePort + i
 			addr := &netlink.Addr{IPNet: &net.IPNet{IP: net.IPv4(10, 0, 0, 2), Mask: net.CIDRMask(32, 32)}}
 			errs[i] = setupWGViaHost(fmt.Sprintf("/proc/self/fd/%d", podNS[i]), "gcni0",
-				&wgtypes.Config{PrivateKey: &key, ListenPort: &port}, []*netlink.Addr{addr}, nil, nil, slog.New(slog.DiscardHandler))
+				&wgtypes.Config{PrivateKey: &key, ListenPort: &port}, []*netlink.Addr{addr}, nil, nil, 0, slog.New(slog.DiscardHandler))
 		})
 	}
 	wg.Wait()
@@ -163,7 +163,7 @@ func TestSetupWG_SourceAddress(t *testing.T) {
 			} else {
 				require.NoError(t, err)
 			}
-			require.NoError(t, setupWG(link, "wgtest0", cfg.WGConfig, addrs))
+			require.NoError(t, setupWG(link, "wgtest0", cfg.WGConfig, addrs, 1420))
 			require.NoError(t, replaceDefaultRoute(link))
 			require.NoError(t, addProtectedRoutes(link, cfg.ProtectedNets()))
 
@@ -266,4 +266,87 @@ func TestBlockIPv6(t *testing.T) {
 		}
 		require.NoError(t, blockIPv6())
 	})
+}
+
+// The tunnel's encrypted packets must fit the network that carries them: the pod's in
+// pod-origin mode, and the host's in host-origin mode.
+func TestTunnelMTU(t *testing.T) {
+	const smallMTU, smallerMTU = 1450, 1400
+	type network struct{ link, route int } // a route MTU of 0 means that it has none
+	for _, tt := range []struct {
+		name       string
+		pod, host  network
+		configured int
+		noRoute    bool // the host has no route to the peer
+		wantPod    int
+		wantHost   int
+	}{
+		{name: "standard", pod: network{link: 1500}, host: network{link: 1500}, wantPod: 1420, wantHost: 1420},
+		{name: "overlay network", pod: network{link: smallMTU}, host: network{link: 1500}, wantPod: 1370, wantHost: 1420},
+		{name: "small host network", pod: network{link: smallerMTU}, host: network{link: smallMTU}, wantPod: 1320, wantHost: 1370},
+		{name: "MTU on the route", pod: network{1500, smallMTU}, host: network{1500, smallerMTU}, wantPod: 1370, wantHost: 1320},
+		{name: "jumbo frames", pod: network{link: 8950}, host: network{link: 9000}, wantPod: 1420, wantHost: 1420},
+		{name: "configured", pod: network{link: smallMTU}, host: network{link: smallMTU}, configured: 1280, wantPod: 1280, wantHost: 1280},
+		{name: "configured above detected", pod: network{link: 9000}, host: network{link: 9000}, configured: 8920, wantPod: 8920, wantHost: 8920},
+		{name: "unreachable peer", pod: network{link: 1500}, host: network{link: smallMTU}, noRoute: true, wantPod: 1420, wantHost: 1420},
+	} {
+		for mode, setup := range map[string]struct {
+			run  func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, int, *slog.Logger) error
+			want int
+		}{
+			"pod-origin":  {setupWGViaContainer, tt.wantPod},
+			"host-origin": {setupWGViaHost, tt.wantHost},
+		} {
+			t.Run(tt.name+" "+mode, func(t *testing.T) {
+				enterNewNetNS(t)
+				pod := newPodNetNS(t)
+				podNet, err := netlink.NewHandleAt(pod)
+				require.NoError(t, err)
+				defer podNet.Close()
+				eth0, err := podNet.LinkByName("eth0")
+				require.NoError(t, err)
+				require.NoError(t, podNet.LinkSetMTU(eth0, tt.pod.link))
+				require.NoError(t, podNet.RouteReplace(&netlink.Route{LinkIndex: eth0.Attrs().Index, Gw: net.IPv4(10, 42, 0, 1), MTU: tt.pod.route}))
+
+				uplink := &netlink.Dummy{LinkAttrs: netlink.LinkAttrs{Name: "uplink0", MTU: tt.host.link}}
+				require.NoError(t, netlink.LinkAdd(uplink))
+				require.NoError(t, netlink.AddrAdd(uplink, &netlink.Addr{IPNet: &net.IPNet{IP: net.IPv4(172, 16, 0, 2), Mask: net.CIDRMask(24, 32)}}))
+				require.NoError(t, netlink.LinkSetUp(uplink))
+				if !tt.noRoute {
+					require.NoError(t, netlink.RouteAdd(&netlink.Route{LinkIndex: uplink.Attrs().Index, Gw: net.IPv4(172, 16, 0, 1), MTU: tt.host.route}))
+				}
+
+				key, err := wgtypes.GeneratePrivateKey()
+				require.NoError(t, err)
+				split := &net.IPNet{IP: net.IPv4(192, 0, 2, 0), Mask: net.CIDRMask(24, 32)}
+				addr := &netlink.Addr{IPNet: &net.IPNet{IP: net.IPv4(10, 0, 0, 2), Mask: net.CIDRMask(32, 32)}}
+				err = setup.run(fmt.Sprintf("/proc/self/fd/%d", pod), "gcni0", &wgtypes.Config{PrivateKey: &key, Peers: []wgtypes.PeerConfig{
+					{PublicKey: key.PublicKey(), Endpoint: &net.UDPAddr{IP: net.IPv4(198, 51, 100, 1), Port: 51820}},
+				}}, []*netlink.Addr{addr}, nil, []*net.IPNet{split}, tt.configured, slog.New(slog.DiscardHandler))
+				if errors.Is(err, syscall.EOPNOTSUPP) {
+					t.Skip("kernel has no WireGuard support")
+				}
+				require.NoError(t, err)
+
+				link, err := podNet.LinkByName("gcni0")
+				require.NoError(t, err)
+				assert.Equal(t, setup.want, link.Attrs().MTU)
+
+				// Traffic that still uses eth0 must keep to the original route's MTU
+				routes, err := podNet.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{LinkIndex: eth0.Attrs().Index}, netlink.RT_FILTER_OIF|netlink.RT_FILTER_TABLE)
+				require.NoError(t, err)
+				returnRoutes, err := podNet.RouteListFiltered(netlink.FAMILY_V4, &netlink.Route{Table: eth0ReturnTable}, netlink.RT_FILTER_TABLE)
+				require.NoError(t, err)
+				require.Len(t, returnRoutes, 1)
+				viaGateway := 0
+				for _, r := range append(routes, returnRoutes...) {
+					if r.Gw != nil {
+						viaGateway++
+						assert.Equal(t, tt.pod.route, r.MTU, "MTU of route %s", r)
+					}
+				}
+				assert.GreaterOrEqual(t, viaGateway, 2, "the split-tunnel and return routes")
+			})
+		}
+	}
 }

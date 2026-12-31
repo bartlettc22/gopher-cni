@@ -2,6 +2,23 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.15.0]
+
+### Changed
+- The default CoreDNS image for split DNS is now 1.15.0 (previously 1.13.1). Pods get it when they are recreated
+- If a pod has the `gopher.cni/enabled` label but not the `gopher.cni/wgconf-secret` annotation, and the webhook didn't check it, the pod now starts **without a tunnel**. Previously it failed to start. The webhook rejects these pods, so this only happens if it is disabled for the namespace, or if it was unavailable and its `failurePolicy` is `Ignore` (the default is `Fail`)
+- The `MTU` key in the `[Interface]` section of the WireGuard config is now used. Previously it was ignored, and the tunnel's MTU was always 1420. Check any config that has the key: pods are rejected if the value is not a number from 576 to 65535
+- The webhook now rejects new pods whose WireGuard config can't work: no `PrivateKey`, no IPv4 `Address`, the same `Address` twice, no `[Peer]`, a peer without a `PublicKey`, or an IPv6 `Endpoint` in `pod-origin` mode. Previously, most of these pods started with a tunnel that didn't work, without an error. Pods that are already running are not affected until they are recreated
+- The webhook now returns a warning, which `kubectl` shows, if a peer has no `AllowedIPs` or if no peer has an `Endpoint`
+- If a pod's secret is missing, has no `wg.conf` key or can't be parsed, the webhook's error now says so directly. It is returned with status 422 instead of 500
+
+### Fixed
+- Pods that don't use gopher-cni can now start while the API server is unavailable, and start slightly faster. The CNI plugin runs for every pod on a node, and previously fetched each one from the API server to find out whether it uses gopher-cni. It now checks the annotations that the container runtime passes to it. containerd and CRI-O support this; with other runtimes, the plugin still fetches every pod
+- If the API server doesn't respond, pods that use gopher-cni now fail after 10 seconds, and the kubelet retries. Previously there was no time limit
+- Argo CD no longer reports the PodMonitor as `OutOfSync`
+- If the config has no `MTU`, the tunnel's MTU now fits the network that carries it, such as an overlay network with an MTU of 1450. It is still at most 1420. Previously, large packets were split into two fragments on these networks, which is slower, and they were lost on networks that drop fragments. Recreate running pods to apply this
+- If the primary CNI sets an MTU on the pod's default route, traffic that doesn't use the tunnel, such as to `gopher.cni/split-tunnel-cidrs`, now keeps to it
+
 ## [0.14.0]
 
 ### Added

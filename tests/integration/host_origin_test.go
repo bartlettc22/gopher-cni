@@ -45,6 +45,7 @@ func (s *IntegrationSuite) TestHostOriginFull() {
 	fmt.Println("host-origin VPN connectivity confirmed")
 
 	s.assertOnlyRepliesBypassTunnel(ctx, hostOriginFullNamespace, wgPodName)
+	s.assertTunnelMTU(ctx, hostOriginFullNamespace, wgPodName, false)
 }
 
 // TestHostOriginPolicyNoEffect verifies that a deny-all-egress NetworkPolicy has

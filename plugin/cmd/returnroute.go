@@ -63,7 +63,7 @@ func addEth0ReturnRoute(origDefault *netlink.Route) error {
 	}
 
 	// Preserve Gw and Scope from the original so the route is valid whether it
-	// used a gateway IP or was link-scoped (on-link).
+	// used a gateway IP or was link-scoped (on-link), and the MTU if it had one.
 	_, defaultDst, _ := net.ParseCIDR("0.0.0.0/0")
 	if err := netlink.RouteAdd(&netlink.Route{
 		Table:     eth0ReturnTable,
@@ -71,6 +71,7 @@ func addEth0ReturnRoute(origDefault *netlink.Route) error {
 		Dst:       defaultDst,
 		Gw:        origDefault.Gw,
 		Scope:     origDefault.Scope,
+		MTU:       origDefault.MTU,
 	}); err != nil {
 		return fmt.Errorf("failed to add eth0 return route to table %d: %w", eth0ReturnTable, err)
 	}

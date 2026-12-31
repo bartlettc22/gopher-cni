@@ -10,14 +10,17 @@ import (
 	"testing"
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
+	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 // webhookMockClient implements kubernetes.Client for webhook tests
 type webhookMockClient struct {
 	secrets map[string]*corev1.Secret
+	err     error // returned instead of any secret
 	svcIP   string
 	svcErr  error
 }
@@ -27,14 +30,17 @@ func (m *webhookMockClient) GetPod(_ context.Context, namespace, name string) (*
 }
 
 func (m *webhookMockClient) FetchSecretKey(_ context.Context, namespace, name, key string) ([]byte, error) {
+	if m.err != nil {
+		return nil, m.err
+	}
 	k := namespace + "/" + name
 	s, ok := m.secrets[k]
 	if !ok {
-		return nil, fmt.Errorf("secret %q not found", k)
+		return nil, apierrors.NewNotFound(corev1.Resource("secrets"), name)
 	}
 	val, ok := s.Data[key]
 	if !ok {
-		return nil, fmt.Errorf("secret %q has no key %q", k, key)
+		return nil, fmt.Errorf("%w: %s", kubernetes.ErrNoSecretKey, key)
 	}
 	return val, nil
 }
@@ -60,11 +66,11 @@ func newWebhookMockClient(namespace, name string, data map[string][]byte) *webho
 // minimalWGConf is a WireGuard config with no DNS server, used in tests that only care
 // about init container injection and should produce no DNS patches.
 var minimalWGConf = []byte(`[Interface]
-PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
 Address = 10.2.0.2/32
 
 [Peer]
-PublicKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+PublicKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
 AllowedIPs = 0.0.0.0/0
 Endpoint = 1.2.3.4:51820
 `)

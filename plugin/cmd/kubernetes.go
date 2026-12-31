@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"slices"
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
 	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
@@ -25,67 +24,52 @@ type K8sArgs struct {
 }
 
 type CNIProvider struct {
-	client            kubernetes.Client
-	pod               *v1.Pod
-	excludeNamespaces []string
-	log               *slog.Logger
+	client kubernetes.Client
+	pod    *v1.Pod
+	log    *slog.Logger
 }
 
-func newKubeProviderFromCNI(conf *cni.PluginKubernetesConfig, args *skel.CmdArgs, client kubernetes.Client, log *slog.Logger) (*CNIProvider, error) {
-
-	var err error
-
+// podFromArgs returns the namespace and name of the pod that the CNI was invoked for
+func podFromArgs(args *skel.CmdArgs) (namespace, name string, err error) {
 	if args == nil {
-		return nil, fmt.Errorf("CNI plugin args not provided")
+		return "", "", fmt.Errorf("CNI plugin args not provided")
 	}
-
-	if conf == nil {
-		return nil, fmt.Errorf("CNI Kubernetes spec not provided")
-	}
-
 	k8sArgs := K8sArgs{}
 	if err := cnitypes.LoadArgs(args.Args, &k8sArgs); err != nil {
+		return "", "", err
+	}
+	namespace, name = string(k8sArgs.K8S_POD_NAMESPACE), string(k8sArgs.K8S_POD_NAME)
+	if namespace == "" || name == "" {
+		return "", "", fmt.Errorf("CNI runtime did not provide namespace/pod info; namespace: %q, pod: %q", namespace, name)
+	}
+	return namespace, name, nil
+}
+
+// newKubeProviderFromCNI fetches the pod that the CNI was invoked for from the API server
+func newKubeProviderFromCNI(ctx context.Context, args *skel.CmdArgs, client kubernetes.Client, log *slog.Logger) (*CNIProvider, error) {
+	namespace, name, err := podFromArgs(args)
+	if err != nil {
 		return nil, err
 	}
-
-	podName := string(k8sArgs.K8S_POD_NAME)
-	podNamespace := string(k8sArgs.K8S_POD_NAMESPACE)
-	p := &CNIProvider{
-		client:            client,
-		excludeNamespaces: conf.ExcludeNamespaces,
-		log:               log,
-	}
-
-	if podName == "" || podNamespace == "" {
-		return nil, fmt.Errorf("CNI runtime did not provide namespace/pod info; namespace: %q, pod: %q", podNamespace, podName)
-	}
-
-	p.pod, err = client.GetPod(context.Background(), podNamespace, podName)
+	pod, err := client.GetPod(ctx, namespace, name)
 	if err != nil {
-		return nil, fmt.Errorf("failed getting pod %s/%s: %w", podNamespace, podName, err)
+		return nil, fmt.Errorf("failed getting pod %s/%s: %w", namespace, name, err)
 	}
-
-	return p, nil
+	return &CNIProvider{client: client, pod: pod, log: log}, nil
 }
 
 // FetchRawWireguardConfig fetches the raw wireguard configuration from the labeld secret
 // If the label is not set, returns nil and no error
-func (p CNIProvider) FetchRawWireguardConfig() ([]byte, error) {
-	if !slices.Contains(p.excludeNamespaces, p.pod.GetNamespace()) {
-		if enabled := fetchLabel(p.pod, cni.LabelEnabled); enabled == "true" {
-			if secretName := fetchAnnotation(p.pod, cni.AnnotationWGConfSecret); secretName != "" {
-				return p.client.FetchSecretKey(context.Background(), p.PodNamespace(), secretName, cni.SecretKeyWGConf)
-			} else {
-				return nil, fmt.Errorf("missing required annotation: %s must specify a secret name", cni.AnnotationWGConfSecret)
-			}
-		} else {
-			p.log.Debug("resource excluded from processing; no '" + cni.LabelEnabled + "' label")
-		}
-	} else {
-		p.log.Debug("resource excluded from processing; namespace excluded")
+func (p CNIProvider) FetchRawWireguardConfig(ctx context.Context) ([]byte, error) {
+	if fetchLabel(p.pod, cni.LabelEnabled) != "true" {
+		p.log.Debug("resource excluded from processing; no '" + cni.LabelEnabled + "' label")
+		return nil, nil
 	}
-
-	return nil, nil
+	secretName := fetchAnnotation(p.pod, cni.AnnotationWGConfSecret)
+	if secretName == "" {
+		return nil, fmt.Errorf("missing required annotation: %s must specify a secret name", cni.AnnotationWGConfSecret)
+	}
+	return p.client.FetchSecretKey(ctx, p.PodNamespace(), secretName, cni.SecretKeyWGConf)
 }
 
 func (p CNIProvider) PodName() string {

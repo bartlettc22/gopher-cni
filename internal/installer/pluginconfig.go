@@ -29,7 +29,8 @@ func getPluginConfigMap(cfg *Config, kubeconfigFilepath string) (map[string]any,
 func getPluginConfig(cfg *Config, kubeconfigFilepath string) cni.PluginConfig {
 	pluginConfig := cni.PluginConfig{
 		NetConf: cnitypes.NetConf{
-			Type: version.AppName,
+			Type:         version.AppName,
+			Capabilities: map[string]bool{cni.CapabilityPodAnnotations: true},
 		},
 		LogLevel:      cfg.LogLevel,
 		LogUDSAddress: cfg.UDSSocketAddress,
@@ -40,9 +41,6 @@ func getPluginConfig(cfg *Config, kubeconfigFilepath string) cni.PluginConfig {
 
 	if len(cfg.SkipRouteCIDRs) > 0 {
 		pluginConfig.SkipRouteCIDRs = cfg.SkipRouteCIDRs
-	}
-	if len(cfg.KubeExcludeNamespaces) > 0 {
-		pluginConfig.Kubernetes.ExcludeNamespaces = cfg.KubeExcludeNamespaces
 	}
 
 	return pluginConfig

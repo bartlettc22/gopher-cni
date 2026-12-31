@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -58,11 +59,11 @@ func (s *IntegrationSuite) TestPodBasicStartup() {
 // minimalNoopWGConf is a WireGuard config with no DNS entry, so the mutating
 // webhook can fetch and parse it without injecting any DNS patches.
 const minimalNoopWGConf = `[Interface]
-PrivateKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
 Address = 10.2.0.2/32
 
 [Peer]
-PublicKey = AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
+PublicKey = AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=
 AllowedIPs = 0.0.0.0/0
 Endpoint = 1.2.3.4:51820
 `
@@ -104,6 +105,47 @@ func (s *IntegrationSuite) TestValidatingWebhookRejectsInvalidPod() {
 	)
 	s.Require().Error(runErr, "expected validating webhook to reject pod with invalid cni-mode")
 	s.Require().Contains(errOutput, "cni-mode", "expected rejection message to reference the invalid cni-mode annotation")
+}
+
+// TestWebhookReportsConfigProblems verifies that problems with the WireGuard config are
+// reported when a pod is created, rather than leaving it with a tunnel that doesn't work.
+func (s *IntegrationSuite) TestWebhookReportsConfigProblems() {
+	ctx := context.Background()
+	const namespace = "gopher-cni-test-config-problems"
+	s.createNamespace(ctx, namespace)
+
+	without := func(key string) string {
+		return regexp.MustCompile("(?m)^"+key+" = .*\n").ReplaceAllString(minimalNoopWGConf, "")
+	}
+	for _, tt := range []struct {
+		secret, wgConf string
+		denied         bool
+		want           string
+	}{
+		{"valid", minimalNoopWGConf, false, ""},
+		{"missing", "", true, `secret "missing" not found`},
+		{"malformed", "[Interface]\nPrivateKey\n", true, "line 2: invalid format"},
+		{"no-private-key", without("PrivateKey"), true, "no PrivateKey"},
+		{"no-endpoint", without("Endpoint"), false, "Warning: gopher-cni: WireGuard config in secret \"no-endpoint\": no [Peer] has an Endpoint"},
+	} {
+		if tt.wgConf != "" {
+			s.Require().NoError(createWGSecret(ctx, namespace, tt.secret, tt.wgConf))
+		}
+		// A dry run still calls the webhooks
+		stderr, err := kubectlWithStderr(ctx, "run", "test-pod",
+			"--namespace", namespace,
+			"--image", "registry.k8s.io/pause:3.9",
+			"--labels", "gopher.cni/enabled=true",
+			"--annotations", "gopher.cni/wgconf-secret="+tt.secret,
+			"--dry-run=server",
+		)
+		s.Equal(tt.denied, err != nil, "%s: %s", tt.secret, stderr)
+		if tt.want == "" {
+			s.Empty(stderr, tt.secret)
+		} else {
+			s.Contains(stderr, tt.want, tt.secret)
+		}
+	}
 }
 
 // kubectlWithStderr runs kubectl and returns combined stderr output along with any error.

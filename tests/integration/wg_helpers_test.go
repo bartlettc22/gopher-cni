@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
+	"strings"
 	"time"
 )
 
@@ -155,6 +157,33 @@ func (s *IntegrationSuite) assertOnlyRepliesBypassTunnel(ctx context.Context, na
 	s.Require().NoError(curlNode(), "the node must be reachable through the tunnel")
 	s.Require().Error(curlNode("--interface", podIP), "a connection bound to the pod's IP must not bypass the tunnel")
 	s.Require().Error(curlNode("--interface", "if!eth0"), "a connection bound to eth0 must not bypass the tunnel")
+}
+
+// assertTunnelMTU verifies that the tunnel's MTU leaves room for WireGuard's overhead on
+// the network that carries it: the pod's in pod-origin mode, or else the node's.
+func (s *IntegrationSuite) assertTunnelMTU(ctx context.Context, namespace, podName string, podOrigin bool) {
+	parse := func(out string) int {
+		mtu, err := strconv.Atoi(strings.TrimSpace(out))
+		s.Require().NoError(err)
+		return mtu
+	}
+	podMTU := func(iface string) int {
+		out, err := kubectl(ctx, "exec", podName, "--namespace", namespace, "--", "cat", "/sys/class/net/"+iface+"/mtu")
+		s.Require().NoError(err)
+		return parse(out)
+	}
+
+	var network int
+	if podOrigin {
+		network = podMTU("eth0")
+	} else {
+		out, err := exec.CommandContext(ctx, "docker", "exec", k3dServerNode, "cat", "/sys/class/net/eth0/mtu").Output()
+		s.Require().NoError(err)
+		network = parse(string(out))
+	}
+	tunnel := podMTU("gcni0")
+	fmt.Printf("network MTU %d, tunnel MTU %d\n", network, tunnel)
+	s.Require().Equal(min(network, 1500)-80, tunnel, "tunnel MTU")
 }
 
 // applyDenyAllEgress applies a deny-all-egress NetworkPolicy to namespace.

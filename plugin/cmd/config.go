@@ -17,6 +17,16 @@ func LoadNetConf(bytes []byte) (*cni.PluginConfig, error) {
 		return nil, fmt.Errorf("failed to load netconf: %w", err)
 	}
 
+	var runtime struct {
+		Config struct {
+			PodAnnotations map[string]string `json:"io.kubernetes.cri.pod-annotations"`
+		} `json:"runtimeConfig"`
+	}
+	if err := json.Unmarshal(bytes, &runtime); err != nil {
+		return nil, fmt.Errorf("failed to load runtimeConfig: %w", err)
+	}
+	n.PodAnnotations = runtime.Config.PodAnnotations
+
 	if n.RawPrevResult != nil {
 		resultBytes, err := json.Marshal(n.RawPrevResult)
 		if err != nil {

@@ -32,7 +32,7 @@ const (
 // tunnelPod connects a pod to a WireGuard server with the plugin's own setup, and returns
 // the pod's network namespace. The current namespace becomes the host, the WireGuard
 // server and the internet: anything the pod sends unencrypted arrives there too.
-func tunnelPod(t *testing.T, setup func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, *slog.Logger) error, rpFilter string) ns.NetNS {
+func tunnelPod(t *testing.T, setup func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, int, *slog.Logger) error, rpFilter string) ns.NetNS {
 	t.Helper()
 	enterNewNetNS(t)
 	host, err := netns.Get()
@@ -110,7 +110,7 @@ func tunnelPod(t *testing.T, setup func(string, string, *wgtypes.Config, []*netl
 		PublicKey:  serverKey.PublicKey(),
 		Endpoint:   &net.UDPAddr{IP: net.IPv4(198, 51, 100, 1), Port: port},
 		AllowedIPs: []net.IPNet{*parse("0.0.0.0/0")},
-	}}}, []*netlink.Addr{{IPNet: parse(testTunnelIP + "/32")}}, []*net.IPNet{parse(testDNSIP + "/32")}, []*net.IPNet{parse("192.0.2.0/24")}, slog.New(slog.DiscardHandler)))
+	}}}, []*netlink.Addr{{IPNet: parse(testTunnelIP + "/32")}}, []*net.IPNet{parse(testDNSIP + "/32")}, []*net.IPNet{parse("192.0.2.0/24")}, 0, slog.New(slog.DiscardHandler)))
 	return pod
 }
 
@@ -205,7 +205,7 @@ func ask(network, source, address string) (string, error) {
 // Only replies to connections that arrived on eth0 may leave through it. New connections
 // must not, even if the application binds them to the pod's IP or to eth0.
 func TestReturnRoute(t *testing.T) {
-	setups := map[string]func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, *slog.Logger) error{
+	setups := map[string]func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, int, *slog.Logger) error{
 		"pod-origin":  setupWGViaContainer,
 		"host-origin": setupWGViaHost,
 	}

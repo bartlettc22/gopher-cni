@@ -59,6 +59,28 @@ Endpoint = <endpoint>
 
 **Important**: Both the label and the `wgconf-secret` annotation are required. The label enables efficient webhook filtering and clearly identifies pods using Gopher CNI, while the annotation specifies the WireGuard configuration.
 
+The webhook rejects pods that have the label but not the annotation. If the webhook doesn't check such a pod, the CNI plugin treats it as a pod that doesn't use Gopher CNI, and it runs **without a tunnel**. This only happens if the webhook is disabled for the pod's namespace, or if it was unavailable when the pod was created and `webhook.config.failurePolicy` is `Ignore` (the default is `Fail`).
+
+### Config Checks
+The webhook checks the WireGuard config when a pod is created, so the secret must exist before the pod. If a controller such as a Deployment creates the pod, it retries, and the reason is in its events (for a Deployment, in those of its ReplicaSet).
+
+The pod is rejected if:
+* The secret doesn't exist, has no `wg.conf` key, or contains a config that can't be parsed
+* `[Interface]` has no `PrivateKey` or no IPv4 `Address`, or has the same `Address` more than once
+* There is no `[Peer]` section, or a peer has no `PublicKey`
+* A peer has an IPv6 `Endpoint` and the pod uses `pod-origin` mode
+
+The pod is allowed, with a warning that `kubectl` shows, if:
+* A peer has no `AllowedIPs`, so the tunnel doesn't exchange any traffic with it
+* No peer has an `Endpoint`, so the tunnel only works if a peer connects to the pod
+
+### MTU
+To set the tunnel's MTU, add `MTU = <value>` (576 to 65535) to the `[Interface]` section. You usually don't need to: without it, Gopher CNI uses the MTU of the network that carries the encrypted packets, minus 80 bytes for WireGuard's overhead. That network is the pod's own in `pod-origin` mode, and the node's in `host-origin` mode.
+
+The detected MTU is never higher than 1420, even if the network supports jumbo frames, because the path to the WireGuard server usually doesn't. If yours does, set `MTU` to use them. Set a lower value if small requests work through the tunnel but large transfers stall, as another network on the path may have a smaller MTU.
+
+The MTU is set when the pod is created.
+
 ## CNI Operation Modes
 The CNI plugin can operate in two modes. The mode is specified by the `gopher.cni/cni-mode` annotation and can contain one of the following values:
 * `pod-origin`

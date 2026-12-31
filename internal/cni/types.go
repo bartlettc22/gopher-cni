@@ -19,6 +19,10 @@ const (
 	// SecretKeyWGConf is the key in the Kubernetes secret that contains the wireguard configuration
 	SecretKeyWGConf = "wg.conf"
 
+	// CapabilityPodAnnotations is the CNI capability that makes the container runtime pass the
+	// pod's annotations to the plugin. containerd and CRI-O support it.
+	CapabilityPodAnnotations = "io.kubernetes.cri.pod-annotations"
+
 	// AnnotationCNIMode is the annotation key for the CNI operation mode
 	AnnotationCNIMode = LabelPrefix + "cni-mode"
 
@@ -78,7 +82,11 @@ const (
 type PluginConfig struct {
 	cnitypes.NetConf
 
-	PrevResultV1   *cniv1.Result           `json:"-"`
+	PrevResultV1 *cniv1.Result `json:"-"`
+
+	// PodAnnotations are the pod's annotations, or nil if the container runtime didn't pass them
+	PodAnnotations map[string]string `json:"-"`
+
 	LogLevel       string                  `json:"log_level,omitempty"`
 	LogUDSAddress  string                  `json:"log_uds_address,omitempty"`
 	SkipRouteCIDRs []string                `json:"skip_route_cidrs,omitempty"`
@@ -87,6 +95,5 @@ type PluginConfig struct {
 
 // PluginKubernetesConfig is the configuration for the Kubernetes integration
 type PluginKubernetesConfig struct {
-	Kubeconfig        string   `json:"kubeconfig,omitempty"`
-	ExcludeNamespaces []string `json:"exclude_namespaces,omitempty"`
+	Kubeconfig string `json:"kubeconfig,omitempty"`
 }

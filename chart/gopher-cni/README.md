@@ -140,7 +140,7 @@ The Deployment that serves the admission webhooks.
 | `webhook.podDisruptionBudget.enabled` | Create a PodDisruptionBudget for the webhook | `true` |
 | `webhook.podDisruptionBudget.maxUnavailable` | Replicas that voluntary disruptions can take down at once | `1` |
 | `webhook.config.port` | Port the webhook listens on. If you change it, also change `webhook.service.targetPort` and the port in both probes | `8443` |
-| `webhook.config.coreDNSImage` | CoreDNS image for the split-DNS sidecar | `docker.io/coredns/coredns:1.13.1` |
+| `webhook.config.coreDNSImage` | CoreDNS image for the split-DNS sidecar | `docker.io/coredns/coredns:1.15.0` |
 | `webhook.config.tls.certPath` | Path to the TLS certificate inside the container | `/etc/webhook/certs/tls.crt` |
 | `webhook.config.tls.keyPath` | Path to the TLS private key inside the container | `/etc/webhook/certs/tls.key` |
 | `webhook.config.failurePolicy` | Webhook failure policy (`Fail` or `Ignore`) | `Fail` |
