@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/bartlettc22/gopher-cni/internal/cni"
+	"github.com/bartlettc22/gopher-cni/internal/wireguard"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	admissionv1 "k8s.io/api/admission/v1"
@@ -477,7 +478,7 @@ func TestValidateHandler_AnnotationValidation(t *testing.T) {
 
 // TestValidateSplitTunnelOverlap tests overlap detection between split-tunnel CIDRs and protected nets
 func TestValidateSplitTunnelOverlap(t *testing.T) {
-	const validKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const validKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
 
 	wgConf := func(address, dns string) []byte {
 		conf := "[Interface]\nPrivateKey = " + validKey + "\nAddress = " + address + "\n"
@@ -589,19 +590,13 @@ func TestValidateSplitTunnelOverlap(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			client := newWebhookMockClient("default", "wg-secret", map[string][]byte{
-				cni.SecretKeyWGConf: tt.wgConf,
-			})
-			config := DefaultWebhookConfig()
-			config.KubeClient = client
-			handler := NewValidateHandler(config)
-
-			annotations := map[string]string{}
-			if tt.overlapAnnot != "" {
-				annotations[cni.AnnotationSplitTunnelOverlap] = tt.overlapAnnot
+			cfg, err := wireguard.ParseConfig(tt.wgConf)
+			require.NoError(t, err)
+			validate := func(overlap string) []ValidationError {
+				nets, errs := parseSplitTunnelCIDRs(tt.splitCIDRs)
+				return append(errs, validateSplitTunnelOverlap(nets, cfg.ProtectedNets(), overlap == "allow")...)
 			}
-
-			errs := handler.validateSplitTunnelOverlap(t.Context(), "default", tt.splitCIDRs, "wg-secret", annotations)
+			errs := validate(tt.overlapAnnot)
 
 			if tt.expectErrors && len(errs) == 0 {
 				t.Errorf("expected validation errors, got none")
@@ -612,10 +607,7 @@ func TestValidateSplitTunnelOverlap(t *testing.T) {
 
 			// Verify that alwaysReject cases are rejected even with overlap=allow
 			if tt.alwaysReject {
-				annotationsWithAllow := map[string]string{
-					cni.AnnotationSplitTunnelOverlap: "allow",
-				}
-				errsWithAllow := handler.validateSplitTunnelOverlap(t.Context(), "default", tt.splitCIDRs, "wg-secret", annotationsWithAllow)
+				errsWithAllow := validate("allow")
 				if len(errsWithAllow) == 0 {
 					t.Errorf("expected rejection even with overlap=allow for same/more-specific overlap")
 				}

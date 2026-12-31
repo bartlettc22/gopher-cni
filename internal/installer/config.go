@@ -43,10 +43,6 @@ type Config struct {
 	// (e.g., 0600 for read/write by owner only).
 	KubeconfigMode int
 
-	// KubeExcludeNamespaces is a list of namespace names to exclude from CNI plugin processing.
-	// Pods in these namespaces will not have gopher-cni applied even if labeled.
-	KubeExcludeNamespaces []string
-
 	// SkipRouteCIDRs is a list of CIDR ranges that should not be routed through the WireGuard tunnel.
 	// Traffic to these destinations will use the default network path instead of being tunneled.
 	SkipRouteCIDRs []string

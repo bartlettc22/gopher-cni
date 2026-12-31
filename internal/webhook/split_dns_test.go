@@ -34,7 +34,7 @@ func unmarshalPatchValue[T any](t *testing.T, v any) T {
 
 // wgConfWithDNS returns a minimal WireGuard config that includes the given DNS lines.
 func wgConfWithDNS(dns string) []byte {
-	const validKey = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+	const validKey = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE="
 	conf := "[Interface]\nPrivateKey = " + validKey + "\nAddress = 10.0.0.1/24\n"
 	if dns != "" {
 		conf += "DNS = " + dns + "\n"

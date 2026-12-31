@@ -64,7 +64,7 @@ When a pod with `gopher.cni/enabled: "true"` is scheduled:
 
 1. The **mutating webhook** injects a `gopher-cni-validator` init container.
 2. The **CNI plugin** runs at pod startup, reads the WireGuard config from the referenced secret, creates a WireGuard interface inside the pod's network namespace, and installs the appropriate routes.
-3. The **validating webhook** rejects pods with invalid annotation values or split-tunnel CIDRs that would break WireGuard connectivity.
+3. The **validating webhook** rejects pods with invalid annotation values, WireGuard configs that can't work, or split-tunnel CIDRs that would break WireGuard connectivity.
 
 ## Configuration
 

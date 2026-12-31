@@ -1,13 +1,9 @@
 package webhook
 
 import (
-	"context"
-	"fmt"
-
 	"github.com/bartlettc22/gopher-cni/internal/cni"
 	"github.com/bartlettc22/gopher-cni/internal/kubernetes"
 	"github.com/bartlettc22/gopher-cni/internal/metrics"
-	"github.com/bartlettc22/gopher-cni/internal/wireguard"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -125,22 +121,6 @@ func (c *WebhookConfig) createCoreDNSSidecarContainer() corev1.Container {
 			ReadOnly:  true,
 		}},
 	}
-}
-
-// fetchWGConfig retrieves and parses the WireGuard config from the named secret.
-func (c *WebhookConfig) fetchWGConfig(ctx context.Context, namespace, secretName string) (*wireguard.Config, error) {
-	if c.KubeClient == nil {
-		return nil, fmt.Errorf("kubernetes client not configured")
-	}
-	data, err := c.KubeClient.FetchSecretKey(ctx, namespace, secretName, cni.SecretKeyWGConf)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get wireguard config secret: %w", err)
-	}
-	cfg, err := wireguard.ParseConfig(data)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse wireguard config: %w", err)
-	}
-	return cfg, nil
 }
 
 // hasContainer checks if a container with the given name exists

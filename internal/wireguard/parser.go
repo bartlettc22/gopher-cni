@@ -20,6 +20,7 @@ func ParseConfig(data []byte) (*Config, error) {
 	wgConfig := &wgtypes.Config{}
 	var addresses []*net.IPNet
 	var dns []net.IP
+	var mtu int
 	var currentPeer *wgtypes.PeerConfig
 	var section string
 
@@ -60,7 +61,7 @@ func ParseConfig(data []byte) (*Config, error) {
 
 		switch section {
 		case "interface":
-			if err := parseInterfaceKey(wgConfig, &addresses, &dns, key, value, lineNum); err != nil {
+			if err := parseInterfaceKey(wgConfig, &addresses, &dns, &mtu, key, value, lineNum); err != nil {
 				return nil, err
 			}
 		case "peer":
@@ -88,10 +89,11 @@ func ParseConfig(data []byte) (*Config, error) {
 		WGConfig:  wgConfig,
 		Addresses: addresses,
 		DNS:       dns,
+		MTU:       mtu,
 	}, nil
 }
 
-func parseInterfaceKey(config *wgtypes.Config, addresses *[]*net.IPNet, dns *[]net.IP, key, value string, lineNum int) error {
+func parseInterfaceKey(config *wgtypes.Config, addresses *[]*net.IPNet, dns *[]net.IP, mtu *int, key, value string, lineNum int) error {
 	switch strings.ToLower(key) {
 	case "privatekey":
 		privateKey, err := wgtypes.ParseKey(value)
@@ -137,6 +139,17 @@ func parseInterfaceKey(config *wgtypes.Config, addresses *[]*net.IPNet, dns *[]n
 		for _, n := range parsed {
 			*dns = append(*dns, n.IP)
 		}
+
+	case "mtu":
+		parsed, err := strconv.Atoi(value)
+		if err != nil {
+			return fmt.Errorf("line %d: invalid MTU: %w", lineNum, err)
+		}
+		// 576 is the packet size that every IPv4 host must accept
+		if parsed < 576 || parsed > 65535 {
+			return fmt.Errorf("line %d: MTU out of range (576-65535): %d", lineNum, parsed)
+		}
+		*mtu = parsed
 
 	default:
 		// Ignore unknown keys for forward compatibility

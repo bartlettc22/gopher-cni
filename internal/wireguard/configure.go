@@ -10,6 +10,7 @@ type Config struct {
 	WGConfig  *wgtypes.Config
 	Addresses []*net.IPNet // all IPv4 addresses from the [Interface] Address field, with their host part
 	DNS       []net.IP     // IPv4 DNS servers from the [Interface] DNS field
+	MTU       int          // from the [Interface] MTU field, or 0 if it is not set
 }
 
 // ProtectedNets returns the networks that must route via the WireGuard interface

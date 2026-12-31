@@ -14,17 +14,23 @@ import (
 	"golang.zx2c4.com/wireguard/wgctrl/wgtypes"
 )
 
-// wgMTU is the MTU set on every WireGuard interface.
-// WireGuard adds 80 bytes of overhead over IPv4 UDP (20 IP + 8 UDP + 32 WireGuard
-// header + 16 auth tag + 4 type), so the maximum safe payload MTU is 1420.
-const wgMTU = 1420
+const (
+	// wgOverhead is the most that WireGuard adds to a packet: 40 bytes for the outer IPv6
+	// header (20 for IPv4), 8 for UDP, 16 for WireGuard's header and 16 for the auth tag.
+	wgOverhead = 80
+
+	// maxPathMTU limits the MTU that is detected. The network's own MTU can be larger, for
+	// example with jumbo frames, but the internet beyond it usually supports only 1500.
+	maxPathMTU = 1500
+)
 
 // Sets up a Wireguard interface inside the container that sends its encrypted traffic through the
 // host's network. A Wireguard interface always uses the network namespace it was created from for
 // that traffic, whichever namespace the interface itself is in. This makes it independent of the
 // container's original interface, which is left intact but could safely be removed if not needed.
+// If mtu is 0, it is derived from the host's routes to the peers.
 // Must be called from the host network namespace.
-func setupWGViaHost(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgAddrs []*netlink.Addr, protectedNets []*net.IPNet, splitTunnelCIDRs []*net.IPNet, log *slog.Logger) error {
+func setupWGViaHost(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgAddrs []*netlink.Addr, protectedNets []*net.IPNet, splitTunnelCIDRs []*net.IPNet, mtu int, log *slog.Logger) error {
 
 	// 1. Obtain handle to the destination (container) network namespace
 	containerNS, err := ns.GetNS(netNSName)
@@ -32,6 +38,14 @@ func setupWGViaHost(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgA
 		return fmt.Errorf("failed to get container network namespace: %w", err)
 	}
 	defer containerNS.Close()
+
+	// The tunnel's own traffic uses the host's routes, so they determine the MTU
+	if mtu == 0 {
+		if mtu, err = tunnelMTU(hostPeerRoutes(wgConfig.Peers, log)); err != nil {
+			return err
+		}
+		log.Debug("detected tunnel MTU", "mtu", mtu)
+	}
 
 	// 2. Create the link from the host network namespace, but directly in the container's.
 	// It never exists on the host, so pods starting at the same time can't collide and a
@@ -71,7 +85,7 @@ func setupWGViaHost(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgA
 		}
 
 		// 5. Configure the WireGuard interface and set it as the default route
-		if err := setupWG(wgLink, wgIfaceName, wgConfig, wgAddrs); err != nil {
+		if err := setupWG(wgLink, wgIfaceName, wgConfig, wgAddrs, mtu); err != nil {
 			return err
 		}
 		if err := replaceDefaultRoute(wgLink); err != nil {
@@ -101,7 +115,8 @@ func setupWGViaHost(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgA
 // Sets up a Wireguard interface directly inside the container network namespace.
 // This creates a Wireguard interface that routes through the container's original interface.
 // The original interface must be left intact for connectivity.
-func setupWGViaContainer(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgAddrs []*netlink.Addr, protectedNets []*net.IPNet, splitTunnelCIDRs []*net.IPNet, log *slog.Logger) error {
+// If mtu is 0, it is derived from the container's original default route.
+func setupWGViaContainer(netNSName, wgIfaceName string, wgConfig *wgtypes.Config, wgAddrs []*netlink.Addr, protectedNets []*net.IPNet, splitTunnelCIDRs []*net.IPNet, mtu int, log *slog.Logger) error {
 
 	// 1. Obtain handle to the destination (container) network namespace
 	containerNS, err := ns.GetNS(netNSName)
@@ -140,8 +155,15 @@ func setupWGViaContainer(netNSName, wgIfaceName string, wgConfig *wgtypes.Config
 			}
 		}
 
+		if mtu == 0 {
+			if mtu, err = tunnelMTU([]netlink.Route{*defaultRoute}); err != nil {
+				return err
+			}
+			log.Debug("detected tunnel MTU", "mtu", mtu)
+		}
+
 		// 4. Configure the WireGuard interface and set it as the default route
-		if err := setupWG(wgLink, wgIfaceName, wgConfig, wgAddrs); err != nil {
+		if err := setupWG(wgLink, wgIfaceName, wgConfig, wgAddrs, mtu); err != nil {
 			return err
 		}
 		if err := replaceDefaultRoute(wgLink); err != nil {
@@ -188,15 +210,53 @@ func peerEndpointRoutes(peers []wgtypes.PeerConfig, defaultRoute *netlink.Route,
 			LinkIndex: defaultRoute.LinkIndex,
 			Dst:       &net.IPNet{IP: ip, Mask: net.CIDRMask(32, 32)},
 			Gw:        defaultRoute.Gw,
+			MTU:       defaultRoute.MTU,
 		})
 	}
 	return routes, nil
 }
 
+// hostPeerRoutes returns the route to each peer endpoint from the current network
+// namespace. Peers without an endpoint, or that can't be reached at the moment, are
+// skipped: neither prevents the tunnel from being set up.
+func hostPeerRoutes(peers []wgtypes.PeerConfig, log *slog.Logger) []netlink.Route {
+	var routes []netlink.Route
+	for _, peer := range peers {
+		if peer.Endpoint == nil || peer.Endpoint.IP == nil {
+			continue
+		}
+		found, err := netlink.RouteGet(peer.Endpoint.IP)
+		if err != nil {
+			log.Debug("no route to peer; ignoring it for the tunnel MTU", "peer", peer.Endpoint.IP.String(), "error", err)
+			continue
+		}
+		routes = append(routes, found...)
+	}
+	return routes
+}
+
+// tunnelMTU returns the largest MTU for the tunnel with which its encrypted packets fit
+// all the given routes. Some CNIs, such as Cilium, set the MTU of the pod network on the
+// route instead of the interface. Must be called from the routes' network namespace.
+func tunnelMTU(routes []netlink.Route) (int, error) {
+	mtu := maxPathMTU
+	for _, r := range routes {
+		link, err := netlink.LinkByIndex(r.LinkIndex)
+		if err != nil {
+			return 0, fmt.Errorf("failed to get link (index %d) to detect the tunnel MTU: %w", r.LinkIndex, err)
+		}
+		mtu = min(mtu, link.Attrs().MTU)
+		if r.MTU > 0 {
+			mtu = min(mtu, r.MTU)
+		}
+	}
+	return mtu - wgOverhead, nil
+}
+
 // setupWG configures a WireGuard interface: assigns the address, loads keys/peers,
 // sets the MTU, and brings the link up. Route management is left to the caller.
 // Must be called from within the target network namespace.
-func setupWG(wgLink *netlink.Wireguard, wgIfaceName string, wgConfig *wgtypes.Config, wgAddrs []*netlink.Addr) error {
+func setupWG(wgLink *netlink.Wireguard, wgIfaceName string, wgConfig *wgtypes.Config, wgAddrs []*netlink.Addr, mtu int) error {
 
 	// 1. Assign all IPv4 addresses to the wireguard interface
 	for _, addr := range wgAddrs {
@@ -217,8 +277,8 @@ func setupWG(wgLink *netlink.Wireguard, wgIfaceName string, wgConfig *wgtypes.Co
 	}
 
 	// 3. Set MTU before bringing the interface up.
-	if err := netlink.LinkSetMTU(wgLink, wgMTU); err != nil {
-		return fmt.Errorf("failed to set MTU on wireguard interface: %v", err)
+	if err := netlink.LinkSetMTU(wgLink, mtu); err != nil {
+		return fmt.Errorf("failed to set MTU %d on wireguard interface: %w", mtu, err)
 	}
 
 	// 4. Bring the interface up
@@ -314,6 +374,7 @@ func addSplitTunnelRoutes(origDefault *netlink.Route, cidrs []*net.IPNet) error 
 			LinkIndex: origDefault.LinkIndex,
 			Dst:       cidr,
 			Gw:        origDefault.Gw,
+			MTU:       origDefault.MTU,
 		}); err != nil {
 			return fmt.Errorf("failed to add split-tunnel route for %s: %v", cidr, err)
 		}

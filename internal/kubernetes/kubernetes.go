@@ -2,6 +2,7 @@ package kubernetes
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	v1 "k8s.io/api/core/v1"
@@ -14,6 +15,9 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 )
+
+// ErrNoSecretKey is returned if a secret exists, but doesn't have the requested key
+var ErrNoSecretKey = errors.New("secret does not contain the key")
 
 // Client is an interface for interacting with Kubernetes
 // This allows for mocking in tests
@@ -75,7 +79,7 @@ func (k KubeClient) FetchSecretKey(ctx context.Context, namespace, name, key str
 	if val, ok := secret.Data[key]; ok {
 		return val, nil
 	}
-	return nil, fmt.Errorf("kubernetes secret %s/%s does not contain data in key %q", namespace, name, key)
+	return nil, fmt.Errorf("%w: secret %s/%s, key %q", ErrNoSecretKey, namespace, name, key)
 }
 
 func (k KubeClient) GetServiceClusterIP(ctx context.Context, namespace, name string) (string, error) {

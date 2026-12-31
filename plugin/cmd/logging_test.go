@@ -167,7 +167,7 @@ func TestOperationsLogOutcome(t *testing.T) {
 			previousClient, previousSetup := newKubeClient, setupViaContainer
 			t.Cleanup(func() { newKubeClient, setupViaContainer = previousClient, previousSetup })
 			newKubeClient = func(string) (kubernetes.Client, error) { return client, nil }
-			setupViaContainer = func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, *slog.Logger) error {
+			setupViaContainer = func(string, string, *wgtypes.Config, []*netlink.Addr, []*net.IPNet, []*net.IPNet, int, *slog.Logger) error {
 				return tt.setupErr
 			}
 

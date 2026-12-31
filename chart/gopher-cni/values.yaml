@@ -150,7 +150,7 @@ webhook:
     port: 8443
 
     # CoreDNS sidecar image for split-DNS pods
-    coreDNSImage: "docker.io/coredns/coredns:1.13.1"
+    coreDNSImage: "docker.io/coredns/coredns:1.15.0"
 
     # TLS certificate paths (mounted from cert-manager secret)
     tls:

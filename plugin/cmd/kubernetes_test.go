@@ -92,13 +92,6 @@ func makeCNIArgs(podName, podNamespace string) *skel.CmdArgs {
 	}
 }
 
-// Helper to create kubernetes config
-func makeKubeConfig() *cni.PluginKubernetesConfig {
-	return &cni.PluginKubernetesConfig{
-		Kubeconfig: "/tmp/kubeconfig",
-	}
-}
-
 // TestNewKubeProviderFromCNI_Success tests successful provider creation
 func TestNewKubeProviderFromCNI_Success(t *testing.T) {
 	podName := "test-pod"
@@ -107,10 +100,9 @@ func TestNewKubeProviderFromCNI_Success(t *testing.T) {
 	client := newMockClient()
 	client.addPod(podNamespace, podName, map[string]string{}, map[string]string{})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs(podName, podNamespace)
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 
 	require.NoError(t, err)
 	require.NotNil(t, provider)
@@ -121,36 +113,22 @@ func TestNewKubeProviderFromCNI_Success(t *testing.T) {
 // TestNewKubeProviderFromCNI_NilArgs tests error when CNI args are nil
 func TestNewKubeProviderFromCNI_NilArgs(t *testing.T) {
 	client := newMockClient()
-	kubeConfig := makeKubeConfig()
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, nil, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), nil, client, slog.Default())
 
 	assert.Error(t, err)
 	assert.Nil(t, provider)
 	assert.Contains(t, err.Error(), "CNI plugin args not provided")
 }
 
-// TestNewKubeProviderFromCNI_NilKubeSpec tests error when kubernetes spec is nil
-func TestNewKubeProviderFromCNI_NilKubeSpec(t *testing.T) {
-	client := newMockClient()
-	cniArgs := makeCNIArgs("test-pod", "default")
-
-	provider, err := newKubeProviderFromCNI(nil, cniArgs, client, slog.Default())
-
-	assert.Error(t, err)
-	assert.Nil(t, provider)
-	assert.Contains(t, err.Error(), "CNI Kubernetes spec not provided")
-}
-
 // TestNewKubeProviderFromCNI_MissingPodName tests error when pod name is missing
 func TestNewKubeProviderFromCNI_MissingPodName(t *testing.T) {
 	client := newMockClient()
-	kubeConfig := makeKubeConfig()
 	cniArgs := &skel.CmdArgs{
 		Args: "K8S_POD_NAMESPACE=default",
 	}
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 
 	assert.Error(t, err)
 	assert.Nil(t, provider)
@@ -160,12 +138,11 @@ func TestNewKubeProviderFromCNI_MissingPodName(t *testing.T) {
 // TestNewKubeProviderFromCNI_MissingNamespace tests error when namespace is missing
 func TestNewKubeProviderFromCNI_MissingNamespace(t *testing.T) {
 	client := newMockClient()
-	kubeConfig := makeKubeConfig()
 	cniArgs := &skel.CmdArgs{
 		Args: "K8S_POD_NAME=test-pod",
 	}
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 
 	assert.Error(t, err)
 	assert.Nil(t, provider)
@@ -175,10 +152,9 @@ func TestNewKubeProviderFromCNI_MissingNamespace(t *testing.T) {
 // TestNewKubeProviderFromCNI_PodNotFound tests error when pod doesn't exist
 func TestNewKubeProviderFromCNI_PodNotFound(t *testing.T) {
 	client := newMockClient()
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs("nonexistent-pod", "default")
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 
 	assert.Error(t, err)
 	assert.Nil(t, provider)
@@ -190,10 +166,9 @@ func TestNewKubeProviderFromCNI_GetPodError(t *testing.T) {
 	client := newMockClient()
 	client.podErr = fmt.Errorf("kubernetes API error")
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs("test-pod", "default")
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 
 	assert.Error(t, err)
 	assert.Nil(t, provider)
@@ -208,10 +183,9 @@ func TestPodNameAndNamespace(t *testing.T) {
 	client := newMockClient()
 	client.addPod(podNamespace, podName, map[string]string{}, map[string]string{})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs(podName, podNamespace)
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 	require.NoError(t, err)
 
 	assert.Equal(t, podName, provider.PodName())
@@ -235,13 +209,12 @@ func TestFetchRawWireguardConfig_WithLabel(t *testing.T) {
 		cni.SecretKeyWGConf: wgConfig,
 	})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs(podName, podNamespace)
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 	require.NoError(t, err)
 
-	config, err := provider.FetchRawWireguardConfig()
+	config, err := provider.FetchRawWireguardConfig(t.Context())
 
 	assert.NoError(t, err)
 	assert.Equal(t, wgConfig, config)
@@ -255,13 +228,12 @@ func TestFetchRawWireguardConfig_NoLabel(t *testing.T) {
 	client := newMockClient()
 	client.addPod(podNamespace, podName, map[string]string{}, map[string]string{})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs(podName, podNamespace)
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 	require.NoError(t, err)
 
-	config, err := provider.FetchRawWireguardConfig()
+	config, err := provider.FetchRawWireguardConfig(t.Context())
 
 	assert.NoError(t, err)
 	assert.Nil(t, config, "should return nil when label is not present")
@@ -277,44 +249,15 @@ func TestFetchRawWireguardConfig_EmptyLabel(t *testing.T) {
 		cni.LabelEnabled: "",
 	}, map[string]string{})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs(podName, podNamespace)
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 	require.NoError(t, err)
 
-	config, err := provider.FetchRawWireguardConfig()
+	config, err := provider.FetchRawWireguardConfig(t.Context())
 
 	assert.NoError(t, err)
 	assert.Nil(t, config, "should return nil when label is empty")
-}
-
-// TestFetchRawWireguardConfig_ExcludedNamespace tests that excluded namespaces are skipped
-func TestFetchRawWireguardConfig_ExcludedNamespace(t *testing.T) {
-	podName := "test-pod"
-	podNamespace := "kube-system"
-	secretName := "wg-secret"
-
-	client := newMockClient()
-	client.addPod(podNamespace, podName, map[string]string{
-		cni.LabelEnabled: "true",
-	}, map[string]string{
-		cni.AnnotationWGConfSecret: secretName,
-	})
-
-	kubeConfig := &cni.PluginKubernetesConfig{
-		Kubeconfig:        "/tmp/kubeconfig",
-		ExcludeNamespaces: []string{"kube-system", "kube-public"},
-	}
-	cniArgs := makeCNIArgs(podName, podNamespace)
-
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
-	require.NoError(t, err)
-
-	config, err := provider.FetchRawWireguardConfig()
-
-	assert.NoError(t, err)
-	assert.Nil(t, config, "should return nil for excluded namespace")
 }
 
 // TestFetchRawWireguardConfig_SecretNotFound tests error when secret doesn't exist
@@ -330,13 +273,12 @@ func TestFetchRawWireguardConfig_SecretNotFound(t *testing.T) {
 		cni.AnnotationWGConfSecret: secretName,
 	})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs(podName, podNamespace)
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 	require.NoError(t, err)
 
-	config, err := provider.FetchRawWireguardConfig()
+	config, err := provider.FetchRawWireguardConfig(t.Context())
 
 	require.Error(t, err)
 	assert.Nil(t, config)
@@ -359,13 +301,12 @@ func TestFetchRawWireguardConfig_KeyNotInSecret(t *testing.T) {
 		"other-key": []byte("data"),
 	})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs(podName, podNamespace)
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 	require.NoError(t, err)
 
-	config, err := provider.FetchRawWireguardConfig()
+	config, err := provider.FetchRawWireguardConfig(t.Context())
 
 	require.Error(t, err)
 	assert.Nil(t, config)
@@ -518,10 +459,9 @@ func TestK8sArgs_Parsing(t *testing.T) {
 				client.addPod(tt.expectedNamespace, tt.expectedPodName, map[string]string{}, map[string]string{})
 			}
 
-			kubeConfig := makeKubeConfig()
 			cniArgs := &skel.CmdArgs{Args: tt.args}
 
-			provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+			provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 
 			if tt.expectError {
 				assert.Error(t, err)
@@ -531,74 +471,6 @@ func TestK8sArgs_Parsing(t *testing.T) {
 				require.NotNil(t, provider)
 				assert.Equal(t, tt.expectedPodName, provider.PodName())
 				assert.Equal(t, tt.expectedNamespace, provider.PodNamespace())
-			}
-		})
-	}
-}
-
-// TestCNIProvider_WithExcludedNamespaces tests provider with multiple excluded namespaces
-func TestCNIProvider_WithExcludedNamespaces(t *testing.T) {
-	tests := []struct {
-		name              string
-		podNamespace      string
-		excludeNamespaces []string
-		hasLabel          bool
-		shouldFetchConfig bool
-	}{
-		{
-			name:              "pod in excluded namespace",
-			podNamespace:      "kube-system",
-			excludeNamespaces: []string{"kube-system", "kube-public"},
-			hasLabel:          true,
-			shouldFetchConfig: false,
-		},
-		{
-			name:              "pod not in excluded namespace",
-			podNamespace:      "default",
-			excludeNamespaces: []string{"kube-system", "kube-public"},
-			hasLabel:          true,
-			shouldFetchConfig: true,
-		},
-		{
-			name:              "no excluded namespaces",
-			podNamespace:      "kube-system",
-			excludeNamespaces: []string{},
-			hasLabel:          true,
-			shouldFetchConfig: true,
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			client := newMockClient()
-			labels := map[string]string{}
-			annotations := map[string]string{}
-			if tt.hasLabel {
-				labels[cni.LabelEnabled] = "true"
-				annotations[cni.AnnotationWGConfSecret] = "wg-secret"
-				client.addSecret(tt.podNamespace, "wg-secret", map[string][]byte{
-					cni.SecretKeyWGConf: []byte("config"),
-				})
-			}
-			client.addPod(tt.podNamespace, "test-pod", labels, annotations)
-
-			kubeConfig := &cni.PluginKubernetesConfig{
-				Kubeconfig:        "/tmp/kubeconfig",
-				ExcludeNamespaces: tt.excludeNamespaces,
-			}
-			cniArgs := makeCNIArgs("test-pod", tt.podNamespace)
-
-			provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
-			require.NoError(t, err)
-
-			config, err := provider.FetchRawWireguardConfig()
-
-			if tt.shouldFetchConfig {
-				assert.NoError(t, err)
-				assert.NotNil(t, config)
-			} else {
-				assert.NoError(t, err)
-				assert.Nil(t, config)
 			}
 		})
 	}
@@ -624,13 +496,12 @@ func TestCNIProvider_MultipleLabels(t *testing.T) {
 		cni.SecretKeyWGConf: wgConfig,
 	})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs(podName, podNamespace)
 
-	provider, err := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, err := newKubeProviderFromCNI(t.Context(), cniArgs, client, slog.Default())
 	require.NoError(t, err)
 
-	config, err := provider.FetchRawWireguardConfig()
+	config, err := provider.FetchRawWireguardConfig(t.Context())
 
 	assert.NoError(t, err)
 	assert.Equal(t, wgConfig, config)
@@ -664,7 +535,7 @@ func TestCNIMode(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			client := newMockClient()
 			client.addPod("default", "test-pod", map[string]string{}, tt.annotations)
-			provider, err := newKubeProviderFromCNI(makeKubeConfig(), makeCNIArgs("test-pod", "default"), client, slog.Default())
+			provider, err := newKubeProviderFromCNI(t.Context(), makeCNIArgs("test-pod", "default"), client, slog.Default())
 			require.NoError(t, err)
 			assert.Equal(t, tt.expectedMode, provider.CNIMode())
 		})
@@ -725,7 +596,7 @@ func TestSplitTunnelCIDRs(t *testing.T) {
 
 			client := newMockClient()
 			client.addPod("default", "test-pod", map[string]string{}, annotations)
-			provider, err := newKubeProviderFromCNI(makeKubeConfig(), makeCNIArgs("test-pod", "default"), client, slog.Default())
+			provider, err := newKubeProviderFromCNI(t.Context(), makeCNIArgs("test-pod", "default"), client, slog.Default())
 			require.NoError(t, err)
 
 			cidrs, err := provider.SplitTunnelCIDRs()
@@ -754,12 +625,11 @@ func BenchmarkNewKubeProviderFromCNI(b *testing.B) {
 	client := newMockClient()
 	client.addPod("default", "test-pod", map[string]string{}, map[string]string{})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs("test-pod", "default")
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		_, _ = newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+		_, _ = newKubeProviderFromCNI(b.Context(), cniArgs, client, slog.Default())
 	}
 }
 
@@ -794,12 +664,11 @@ func BenchmarkFetchRawWireguardConfig(b *testing.B) {
 		cni.SecretKeyWGConf: []byte("config"),
 	})
 
-	kubeConfig := makeKubeConfig()
 	cniArgs := makeCNIArgs("test-pod", "default")
 
-	provider, _ := newKubeProviderFromCNI(kubeConfig, cniArgs, client, slog.Default())
+	provider, _ := newKubeProviderFromCNI(b.Context(), cniArgs, client, slog.Default())
 
 	for b.Loop() {
-		_, _ = provider.FetchRawWireguardConfig()
+		_, _ = provider.FetchRawWireguardConfig(b.Context())
 	}
 }

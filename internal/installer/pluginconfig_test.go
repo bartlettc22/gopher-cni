@@ -18,18 +18,17 @@ func TestGetPluginConfig(t *testing.T) {
 		{
 			name: "valid config",
 			cfg: &Config{
-				LogLevel:              "info",
-				UDSSocketAddress:      "/tmp/uds.sock",
-				SkipRouteCIDRs:        []string{"10.2.0.0/16"},
-				KubeExcludeNamespaces: []string{"kube-system"},
+				LogLevel:         "info",
+				UDSSocketAddress: "/tmp/uds.sock",
+				SkipRouteCIDRs:   []string{"10.2.0.0/16"},
 			},
 			kubeconfigFilepath: "/tmp/kubeconfig",
 			validateConf: func(t *testing.T, conf cni.PluginConfig) {
 				assert.Equal(t, "gopher-cni", conf.Type)
+				assert.Equal(t, map[string]bool{"io.kubernetes.cri.pod-annotations": true}, conf.Capabilities)
 				assert.Equal(t, "info", conf.LogLevel)
 				assert.Equal(t, "/tmp/uds.sock", conf.LogUDSAddress)
 				assert.Equal(t, "/tmp/kubeconfig", conf.Kubernetes.Kubeconfig)
-				assert.Equal(t, []string{"kube-system"}, conf.Kubernetes.ExcludeNamespaces)
 				assert.Equal(t, []string{"10.2.0.0/16"}, conf.SkipRouteCIDRs)
 			},
 		},
